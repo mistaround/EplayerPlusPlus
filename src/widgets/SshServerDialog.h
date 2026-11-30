@@ -11,23 +11,27 @@
 #include <atomic>
 #include <memory>
 
+class QAction;
+class QButtonGroup;
 class QCheckBox;
-class QComboBox;
+class QEvent;
+class QFrame;
 class QLabel;
 class QLineEdit;
+class QListWidget;
+class QListWidgetItem;
 class QPushButton;
 class QSpinBox;
-class QTabWidget;
-class QTreeWidget;
-class QTreeWidgetItem;
+class QStackedWidget;
+class QToolButton;
 class QWidget;
 class SshService;
 
 /**
- * @brief Dialog for adding or editing SSH servers.
+ * @brief Fluent 2 modal dialog for adding or editing SSH servers.
  *
- * In Add mode, provides two tabs:
- *   1. Manual entry (host, port, user, auth type, key/password, ProxyJump, initial path, test connection)
+ * In Add mode, provides a segmented switcher between:
+ *   1. Manual entry (connection card, 3-way auth card, directory & ProxyJump card, live test)
  *   2. Import from OpenSSH config (~/.ssh/config or a user-selected file, batch selection)
  *
  * In Edit mode, opens directly on the manual form pre-populated with the existing server.
@@ -72,6 +76,14 @@ public:
      */
     void setCurrentTab(TabIndex tab);
 
+    /**
+     * @brief Currently active tab index (always ManualTab in Edit mode).
+     */
+    TabIndex currentTab() const;
+
+protected:
+    void changeEvent(QEvent *event) override;
+
 private slots:
     void onAuthTypeChanged();
     void onBrowseKeyFile();
@@ -81,11 +93,17 @@ private slots:
     void onFilterTextChanged(const QString &text);
     void onSelectAllConfigHosts();
     void onClearConfigSelection();
-    void onFillManualFromSelectedConfig();
     void onConfirmClicked();
     void updateActionState();
 
 private:
+    enum class TestState {
+        Idle,
+        Testing,
+        Success,
+        Error
+    };
+
     struct TestResult
     {
         bool ok = false;
@@ -93,14 +111,33 @@ private:
         QString error;
     };
 
+    struct HostRowBinding
+    {
+        QListWidgetItem *item = nullptr;
+        QFrame *rowWidget = nullptr;
+        QCheckBox *checkBox = nullptr;
+        qsizetype entryIndex = -1;
+    };
+
     void setupUi(TabIndex initialTab);
+    QWidget *createHeaderBar(TabIndex initialTab);
     QWidget *createManualPage();
     QWidget *createImportPage();
+    QWidget *createFooterBar();
+    void applyDialogStyle();
+    void refreshThemeDependentIconsAndBadges();
+    void setTestStatus(TestState state, const QString &text);
+    void setConfigHostAssociation(const QString &configHost, const QString &configFilePath);
+    void fillManualFromEntry(qsizetype entryIndex);
     void populateManualFields(const SshServerConfig &config);
+    SshServerConfig::AuthType selectedAuthType() const;
+    void setSelectedAuthType(SshServerConfig::AuthType authType);
     SshServerConfig buildManualConfig() const;
     QList<SshServerConfig> buildImportedConfigs() const;
-    void populateConfigTree();
+    void populateConfigList();
     void applyConfigFilter();
+    void updateHostRowVisualState(const HostRowBinding &binding);
+    void updateImportStatusBadge();
     void cancelOngoingTest();
 
     SshService *m_sshService = nullptr;
@@ -108,46 +145,65 @@ private:
     SshServerConfig m_editingServer;
     QList<SshServerConfig> m_resultServers;
 
-    QTabWidget *m_tabWidget = nullptr;
+    // Header & segmented switcher
+    QLabel *m_headerIconLabel = nullptr;
+    QLabel *m_autoInfoIconLabel = nullptr;
+    QButtonGroup *m_tabButtonGroup = nullptr;
+    QToolButton *m_manualTabButton = nullptr;
+    QToolButton *m_importTabButton = nullptr;
+    QStackedWidget *m_pageStack = nullptr;
 
     // Manual entry fields
     QLineEdit *m_nameEdit = nullptr;
     QLineEdit *m_hostEdit = nullptr;
     QSpinBox *m_portSpin = nullptr;
     QLineEdit *m_usernameEdit = nullptr;
-    QComboBox *m_authCombo = nullptr;
-    QWidget *m_keyRowWidget = nullptr;
-    QLabel *m_keyRowLabel = nullptr;
+    QFrame *m_configHostBadge = nullptr;
+    QLabel *m_configHostBadgeLabel = nullptr;
+    QString m_manualConfigHost;
+    QString m_manualConfigFilePath;
+
+    QButtonGroup *m_authButtonGroup = nullptr;
+    QToolButton *m_authAutoButton = nullptr;
+    QToolButton *m_authKeyButton = nullptr;
+    QToolButton *m_authPasswordButton = nullptr;
+    QStackedWidget *m_authDetailStack = nullptr;
     QLineEdit *m_keyPathEdit = nullptr;
     QPushButton *m_keyBrowseButton = nullptr;
-    QWidget *m_passwordRowWidget = nullptr;
-    QLabel *m_passwordRowLabel = nullptr;
+    QLineEdit *m_keyPassphraseEdit = nullptr;
+    QAction *m_keyPassToggleAction = nullptr;
+    QCheckBox *m_rememberKeyCheck = nullptr;
     QLineEdit *m_passwordEdit = nullptr;
+    QAction *m_passwordToggleAction = nullptr;
     QCheckBox *m_rememberPasswordCheck = nullptr;
     QLabel *m_passwordHintLabel = nullptr;
+
     QLineEdit *m_proxyJumpEdit = nullptr;
     QLineEdit *m_initialPathEdit = nullptr;
-    QWidget *m_configHostRowWidget = nullptr;
-    QLabel *m_configHostRowLabel = nullptr;
-    QLineEdit *m_configHostEdit = nullptr;
-    QString m_manualConfigFilePath;
-    QPushButton *m_testButton = nullptr;
-    QLabel *m_testStatusLabel = nullptr;
 
     // Import from ssh config fields
     QLineEdit *m_configPathEdit = nullptr;
     QPushButton *m_configBrowseButton = nullptr;
     QPushButton *m_configReloadButton = nullptr;
     QLineEdit *m_configFilterEdit = nullptr;
-    QTreeWidget *m_configTree = nullptr;
+    QStackedWidget *m_importListStack = nullptr;
+    QListWidget *m_configList = nullptr;
+    QLabel *m_configEmptyLabel = nullptr;
     QLabel *m_configStatusLabel = nullptr;
-    QPushButton *m_selectAllButton = nullptr;
-    QPushButton *m_clearSelectionButton = nullptr;
-    QPushButton *m_fillManualButton = nullptr;
+    QToolButton *m_selectAllButton = nullptr;
+    QToolButton *m_clearSelectionButton = nullptr;
     QLineEdit *m_importInitialPathEdit = nullptr;
     QList<SshConfigEntry> m_parsedEntries;
+    QList<HostRowBinding> m_hostRows;
+    QString m_lastParseError;
 
-    // Dialog buttons
+    // Footer widgets
+    QWidget *m_footerManualLeft = nullptr;
+    QLabel *m_footerImportHint = nullptr;
+    QPushButton *m_testButton = nullptr;
+    QLabel *m_testStatusLabel = nullptr;
+    TestState m_testState = TestState::Idle;
+    QString m_testStatusText;
     QPushButton *m_confirmButton = nullptr;
     QPushButton *m_cancelButton = nullptr;
 

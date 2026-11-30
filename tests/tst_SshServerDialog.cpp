@@ -1,20 +1,23 @@
 #include <QtTest>
+#include <QApplication>
 #include <QCheckBox>
-#include <QComboBox>
 #include <QDir>
 #include <QFile>
+#include <QFrame>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QPushButton>
+#include <QScopeGuard>
 #include <QSettings>
 #include <QSpinBox>
-#include <QTabWidget>
 #include <QTemporaryDir>
-#include <QTreeWidget>
+#include <QToolButton>
 
 #include "MockSftpDevice.h"
 #include "services/SettingsManager.h"
 #include "services/SshService.h"
+#include "styles/FluentStyle.h"
 #include "widgets/SshServerDialog.h"
 
 class tst_SshServerDialog : public QObject
@@ -28,6 +31,7 @@ private slots:
     void manualEntry_asyncTestConnectionReportsSuccessAndError();
     void importFromSshConfig_filtersBatchImportsAndFillsManual();
     void editMode_preservesServerIdAndPrepopulatesFields();
+    void lightAndDarkAppearance_adaptsPaletteCleanly();
 };
 
 void tst_SshServerDialog::init()
@@ -47,20 +51,28 @@ void tst_SshServerDialog::manualEntry_validatesAuthFieldsAndBuildsConfig()
     SettingsManager settings;
     SshService sshService(&settings);
     SshServerDialog dialog(&sshService);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
 
     auto *nameEdit = dialog.findChild<QLineEdit *>(QStringLiteral("sshNameEdit"));
     auto *hostEdit = dialog.findChild<QLineEdit *>(QStringLiteral("sshHostEdit"));
     auto *portSpin = dialog.findChild<QSpinBox *>(QStringLiteral("sshPortSpin"));
     auto *userEdit = dialog.findChild<QLineEdit *>(QStringLiteral("sshUserEdit"));
-    auto *authCombo = dialog.findChild<QComboBox *>(QStringLiteral("sshAuthCombo"));
+    auto *authAutoBtn = dialog.findChild<QToolButton *>(QStringLiteral("sshAuthAutoButton"));
+    auto *authKeyBtn = dialog.findChild<QToolButton *>(QStringLiteral("sshAuthKeyButton"));
+    auto *authPwBtn = dialog.findChild<QToolButton *>(QStringLiteral("sshAuthPasswordButton"));
     auto *keyEdit = dialog.findChild<QLineEdit *>(QStringLiteral("sshKeyPathEdit"));
+    auto *keyPassEdit = dialog.findChild<QLineEdit *>(QStringLiteral("sshKeyPassphraseEdit"));
+    auto *rememberKeyCheck = dialog.findChild<QCheckBox *>(QStringLiteral("sshRememberKeyCheck"));
     auto *pwEdit = dialog.findChild<QLineEdit *>(QStringLiteral("sshPasswordEdit"));
-    auto *rememberCheck = dialog.findChild<QCheckBox *>(QStringLiteral("sshRememberPasswordCheck"));
+    auto *rememberPwCheck = dialog.findChild<QCheckBox *>(QStringLiteral("sshRememberPasswordCheck"));
     auto *initEdit = dialog.findChild<QLineEdit *>(QStringLiteral("sshInitialPathEdit"));
     auto *confirmBtn = dialog.findChild<QPushButton *>(QStringLiteral("sshDialogConfirmButton"));
 
-    QVERIFY(nameEdit && hostEdit && portSpin && userEdit && authCombo);
-    QVERIFY(keyEdit && pwEdit && rememberCheck && initEdit && confirmBtn);
+    QVERIFY(nameEdit && hostEdit && portSpin && userEdit);
+    QVERIFY(authAutoBtn && authKeyBtn && authPwBtn);
+    QVERIFY(keyEdit && keyPassEdit && rememberKeyCheck && pwEdit && rememberPwCheck);
+    QVERIFY(initEdit && confirmBtn);
 
     // Confirm disabled until host is entered
     QVERIFY(!confirmBtn->isEnabled());
@@ -72,24 +84,37 @@ void tst_SshServerDialog::manualEntry_validatesAuthFieldsAndBuildsConfig()
     initEdit->setText(QStringLiteral("/mnt/frames"));
     QVERIFY(confirmBtn->isEnabled());
 
+    // Quick path chip fills initial directory
+    const auto chips = dialog.findChildren<QToolButton *>(QStringLiteral("sshQuickChip"));
+    QVERIFY(!chips.isEmpty());
+    QToolButton *dataChip = nullptr;
+    for (QToolButton *chip : chips) {
+        if (chip->text() == QStringLiteral("/data") && chip->isVisible()) {
+            dataChip = chip;
+            break;
+        }
+    }
+    QVERIFY(dataChip != nullptr);
+    dataChip->click();
+    QCOMPARE(initEdit->text(), QStringLiteral("/data"));
+    initEdit->setText(QStringLiteral("/mnt/frames"));
+
     // Switching to KeyFile disables confirm until key path is given
-    const int keyIdx = authCombo->findData(static_cast<int>(SshServerConfig::AuthType::KeyFile));
-    QVERIFY(keyIdx >= 0);
-    authCombo->setCurrentIndex(keyIdx);
+    authKeyBtn->click();
     QVERIFY(!confirmBtn->isEnabled());
 
     keyEdit->setText(QStringLiteral("~/.ssh/id_render"));
+    keyPassEdit->setText(QStringLiteral("key-pass"));
+    rememberKeyCheck->setChecked(true);
     QVERIFY(confirmBtn->isEnabled());
 
-    // Switching to Password mode enables confirm and stores password choice
-    const int pwIdx = authCombo->findData(static_cast<int>(SshServerConfig::AuthType::Password));
-    QVERIFY(pwIdx >= 0);
-    authCombo->setCurrentIndex(pwIdx);
+    // Switching to Password mode keeps password state independent and builds Password config
+    authPwBtn->click();
     pwEdit->setText(QStringLiteral("my-pass"));
-    rememberCheck->setChecked(true);
+    rememberPwCheck->setChecked(true);
     QVERIFY(confirmBtn->isEnabled());
 
-    QTest::mouseClick(confirmBtn, Qt::LeftButton);
+    confirmBtn->click();
     QCOMPARE(dialog.result(), QDialog::Accepted);
 
     const QList<SshServerConfig> results = dialog.resultServers();
@@ -127,18 +152,21 @@ void tst_SshServerDialog::manualEntry_asyncTestConnectionReportsSuccessAndError(
         });
 
     SshServerDialog dialog(&sshService);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+
     auto *hostEdit = dialog.findChild<QLineEdit *>(QStringLiteral("sshHostEdit"));
     auto *testBtn = dialog.findChild<QPushButton *>(QStringLiteral("sshTestButton"));
     auto *statusLabel = dialog.findChild<QLabel *>(QStringLiteral("sshTestStatusLabel"));
     QVERIFY(hostEdit && testBtn && statusLabel);
 
     hostEdit->setText(QStringLiteral("good.host"));
-    QTest::mouseClick(testBtn, Qt::LeftButton);
+    testBtn->click();
     QTRY_VERIFY_WITH_TIMEOUT(statusLabel->text().contains(QStringLiteral("连接成功")), 5000);
     QVERIFY(statusLabel->text().contains(QStringLiteral("/home/tester")));
 
     hostEdit->setText(QStringLiteral("bad.host"));
-    QTest::mouseClick(testBtn, Qt::LeftButton);
+    testBtn->click();
     QTRY_VERIFY_WITH_TIMEOUT(statusLabel->text().contains(QStringLiteral("连接失败")), 5000);
 }
 
@@ -178,37 +206,42 @@ void tst_SshServerDialog::importFromSshConfig_filtersBatchImportsAndFillsManual(
     dialog.show();
     QVERIFY(QTest::qWaitForWindowExposed(&dialog));
 
-    auto *tabs = dialog.findChild<QTabWidget *>(QStringLiteral("sshServerTabWidget"));
-    auto *tree = dialog.findChild<QTreeWidget *>(QStringLiteral("sshConfigHostTree"));
+    auto *hostList = dialog.findChild<QListWidget *>(QStringLiteral("sshConfigHostList"));
     auto *filterEdit = dialog.findChild<QLineEdit *>(QStringLiteral("sshConfigFilterEdit"));
-    auto *selectAllBtn = dialog.findChild<QPushButton *>(QStringLiteral("sshConfigSelectAllButton"));
-    auto *fillManualBtn = dialog.findChild<QPushButton *>(QStringLiteral("sshConfigFillManualButton"));
+    auto *selectAllBtn = dialog.findChild<QToolButton *>(QStringLiteral("sshConfigSelectAllButton"));
     auto *initEdit = dialog.findChild<QLineEdit *>(QStringLiteral("sshImportInitialPathEdit"));
     auto *confirmBtn = dialog.findChild<QPushButton *>(QStringLiteral("sshDialogConfirmButton"));
     auto *hostEdit = dialog.findChild<QLineEdit *>(QStringLiteral("sshHostEdit"));
+    auto *configBadge = dialog.findChild<QFrame *>(QStringLiteral("sshConfigHostBadge"));
 
-    QVERIFY(tabs && tree && filterEdit && selectAllBtn && fillManualBtn && initEdit && confirmBtn && hostEdit);
-    QCOMPARE(tree->topLevelItemCount(), 3);
+    QVERIFY(hostList && filterEdit && selectAllBtn && initEdit && confirmBtn && hostEdit && configBadge);
+    QCOMPARE(dialog.currentTab(), SshServerDialog::ImportTab);
+    QCOMPARE(hostList->count(), 3);
     QVERIFY(!confirmBtn->isEnabled());
 
     // Filter to "gpu" -> only 2 items visible, Select All checks only visible ones
     filterEdit->setText(QStringLiteral("gpu"));
-    QVERIFY(!tree->topLevelItem(0)->isHidden());
-    QVERIFY(!tree->topLevelItem(1)->isHidden());
-    QVERIFY(tree->topLevelItem(2)->isHidden());
+    QVERIFY(!hostList->item(0)->isHidden());
+    QVERIFY(!hostList->item(1)->isHidden());
+    QVERIFY(hostList->item(2)->isHidden());
 
     selectAllBtn->click();
     QVERIFY(confirmBtn->isEnabled());
     QVERIFY(confirmBtn->text().contains(QStringLiteral("2")));
 
-    // "填入手动配置" pre-fills Manual tab from highlighted host
-    tree->setCurrentItem(tree->topLevelItem(0));
-    fillManualBtn->click();
-    QCOMPARE(tabs->currentIndex(), static_cast<int>(SshServerDialog::ManualTab));
+    // Row-level "微调" pre-fills Manual tab from that entry and shows Config Host badge
+    QWidget *row0Widget = hostList->itemWidget(hostList->item(0));
+    QVERIFY(row0Widget != nullptr);
+    auto *tweakBtn = row0Widget->findChild<QToolButton *>(QStringLiteral("sshHostFillManualButton"));
+    QVERIFY(tweakBtn != nullptr);
+    tweakBtn->click();
+    QCOMPARE(dialog.currentTab(), SshServerDialog::ManualTab);
     QCOMPARE(hostEdit->text(), QStringLiteral("10.20.0.1"));
+    QVERIFY(configBadge->isVisible());
 
     // Switch back to Import tab and batch import the 2 checked hosts
     dialog.setCurrentTab(SshServerDialog::ImportTab);
+    QCOMPARE(dialog.currentTab(), SshServerDialog::ImportTab);
     initEdit->setText(QStringLiteral("/datasets"));
     confirmBtn->click();
     QCOMPARE(dialog.result(), QDialog::Accepted);
@@ -230,27 +263,59 @@ void tst_SshServerDialog::editMode_preservesServerIdAndPrepopulatesFields()
     SshServerConfig existing;
     existing.id = QStringLiteral("fixed-id-42");
     existing.name = QStringLiteral("Old Name");
+    existing.configHost = QStringLiteral("old-alias");
     existing.host = QStringLiteral("10.0.0.1");
     existing.port = 2222;
     existing.username = QStringLiteral("bob");
     existing.initialPath = QStringLiteral("/var/data");
 
     SshServerDialog dialog(&sshService, existing);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+
+    QVERIFY(dialog.findChild<QFrame *>(QStringLiteral("sshModeSwitcher")) == nullptr);
     auto *nameEdit = dialog.findChild<QLineEdit *>(QStringLiteral("sshNameEdit"));
     auto *hostEdit = dialog.findChild<QLineEdit *>(QStringLiteral("sshHostEdit"));
+    auto *configBadge = dialog.findChild<QFrame *>(QStringLiteral("sshConfigHostBadge"));
     auto *confirmBtn = dialog.findChild<QPushButton *>(QStringLiteral("sshDialogConfirmButton"));
-    QVERIFY(nameEdit && hostEdit && confirmBtn);
+    QVERIFY(nameEdit && hostEdit && configBadge && confirmBtn);
     QCOMPARE(nameEdit->text(), QStringLiteral("Old Name"));
     QCOMPARE(hostEdit->text(), QStringLiteral("10.0.0.1"));
+    QVERIFY(configBadge->isVisible());
 
     nameEdit->setText(QStringLiteral("New Name"));
-    QTest::mouseClick(confirmBtn, Qt::LeftButton);
+    confirmBtn->click();
     QCOMPARE(dialog.result(), QDialog::Accepted);
 
     const QList<SshServerConfig> results = dialog.resultServers();
     QCOMPARE(results.size(), 1);
     QCOMPARE(results[0].id, QStringLiteral("fixed-id-42"));
     QCOMPARE(results[0].name, QStringLiteral("New Name"));
+    QCOMPARE(results[0].configHost, QStringLiteral("old-alias"));
+}
+
+void tst_SshServerDialog::lightAndDarkAppearance_adaptsPaletteCleanly()
+{
+    const QPalette savedPalette = qApp->palette();
+    const QFont savedFont = qApp->font();
+    const QString savedStyle = qApp->styleSheet();
+    const auto restore = qScopeGuard([&]() {
+        qApp->setPalette(savedPalette);
+        qApp->setFont(savedFont);
+        qApp->setStyleSheet(savedStyle);
+    });
+
+    SettingsManager settings;
+    SshService sshService(&settings);
+
+    FluentStyle::applyGlobalStyle(qApp, false);
+    SshServerDialog dialog(&sshService);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    QVERIFY(dialog.grab().toImage().pixelColor(4, 4).lightness() > 200);
+
+    FluentStyle::applyGlobalStyle(qApp, true);
+    QTRY_VERIFY(dialog.grab().toImage().pixelColor(4, 4).lightness() < 80);
 }
 
 QTEST_MAIN(tst_SshServerDialog)
