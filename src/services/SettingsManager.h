@@ -5,6 +5,8 @@
 #include <QStringList>
 #include <QList>
 
+#include "utils/SshTypes.h"
+
 /**
  * @brief Manages persistent application settings using QSettings.
  *
@@ -172,6 +174,12 @@ public:
     void setActiveVlmProviderId(const QString &providerId);
     VlmProvider activeVlmProvider() const;
 
+    QList<SshServerConfig> sshServers() const;
+    void setSshServers(const QList<SshServerConfig> &servers);
+    void addOrUpdateSshServer(const SshServerConfig &server);
+    void removeSshServer(const QString &serverId);
+    void clearSshServers();
+
 private:
     static const QString kFolderListKey;
     static const QString kComparisonThresholdKey;
@@ -191,6 +199,7 @@ private:
     static const QString kVlmApiKeyKey;
     static const QString kVlmProvidersKey;
     static const QString kVlmActiveProviderIdKey;
+    static const QString kSshServersKey;
 };
 
 #endif // SETTINGSMANAGER_H

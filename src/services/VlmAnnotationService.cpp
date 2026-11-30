@@ -1,5 +1,7 @@
 #include "VlmAnnotationService.h"
 #include "ImageMarkManager.h"
+#include "SshService.h"
+#include "utils/SshTypes.h"
 
 #include <QBuffer>
 #include <QByteArray>
@@ -235,6 +237,16 @@ VlmAnnotationService::VlmAnnotationService(QObject *parent)
     // limit so several large batches cannot spike memory at once.
     m_payloadPool->setMaxThreadCount(1);
     m_payloadPool->setExpiryTimeout(30000);
+}
+
+void VlmAnnotationService::setSshService(SshService *sshService)
+{
+    setSshBackend(sshService ? sshService->backend() : std::shared_ptr<SshBackend>{});
+}
+
+void VlmAnnotationService::setSshBackend(std::shared_ptr<SshBackend> sshBackend)
+{
+    m_sshBackend = std::move(sshBackend);
 }
 
 VlmAnnotationService::~VlmAnnotationService()
@@ -596,7 +608,8 @@ QJsonObject VlmAnnotationService::buildChatCompletionsPayloadImpl(
     const QList<Task> &tasks,
     QString *error,
     PayloadFormat format,
-    const std::shared_ptr<std::atomic_bool> &cancelFlag)
+    const std::shared_ptr<std::atomic_bool> &cancelFlag,
+    const std::shared_ptr<SshBackend> &sshBackend)
 {
     if (error) {
         error->clear();
@@ -632,7 +645,8 @@ QJsonObject VlmAnnotationService::buildChatCompletionsPayloadImpl(
                                                       config.maxLongSide,
                                                       config.jpegQuality,
                                                       error,
-                                                      cancelFlag);
+                                                      cancelFlag,
+                                                      sshBackend);
         if (targetData.isEmpty()) {
             return {};
         }
@@ -651,7 +665,8 @@ QJsonObject VlmAnnotationService::buildChatCompletionsPayloadImpl(
                                                        config.maxLongSide,
                                                        config.jpegQuality,
                                                        error,
-                                                       cancelFlag);
+                                                       cancelFlag,
+                                                       sshBackend);
             if (refData.isEmpty()) {
                 return {};
             }
@@ -702,7 +717,7 @@ QString VlmAnnotationService::imageToDataUrl(const QString &imagePath,
                                              int jpegQuality,
                                              QString *error)
 {
-    return imageToDataUrlImpl(imagePath, maxLongSide, jpegQuality, error, {});
+    return imageToDataUrlImpl(imagePath, maxLongSide, jpegQuality, error, {}, {});
 }
 
 QString VlmAnnotationService::imageToDataUrlImpl(
@@ -710,12 +725,29 @@ QString VlmAnnotationService::imageToDataUrlImpl(
     int maxLongSide,
     int jpegQuality,
     QString *error,
-    const std::shared_ptr<std::atomic_bool> &cancelFlag)
+    const std::shared_ptr<std::atomic_bool> &cancelFlag,
+    const std::shared_ptr<SshBackend> &sshBackend)
 {
     if (cancelFlag && cancelFlag->load(std::memory_order_relaxed)) {
         return {};
     }
-    QImage image(imagePath);
+    QImage image;
+    if (SshPath::isSshPath(imagePath)) {
+        if (sshBackend) {
+            QByteArray remoteBytes;
+            QString sshErr;
+            if (sshBackend->readFileBytes(imagePath, &remoteBytes,
+                                          256ULL * 1024ULL * 1024ULL,
+                                          &sshErr, cancelFlag)) {
+                image = QImage::fromData(remoteBytes);
+            } else if (error && !sshErr.isEmpty()) {
+                *error = sshErr;
+                return {};
+            }
+        }
+    } else {
+        image = QImage(imagePath);
+    }
     if (cancelFlag && cancelFlag->load(std::memory_order_relaxed)) {
         return {};
     }
@@ -934,16 +966,17 @@ bool VlmAnnotationService::sendBatch(int batchStart,
         watcher->deleteLater();
     });
 
+    const auto sshBackend = m_sshBackend;
     watcher->setFuture(QtConcurrent::run(
         m_payloadPool.get(),
-        [config, batch, format, cancelFlag]() {
+        [config, batch, format, cancelFlag, sshBackend]() {
             PayloadBuildResult result;
             if (cancelFlag && cancelFlag->load(std::memory_order_relaxed)) {
                 result.cancelled = true;
                 return result;
             }
             const QJsonObject payload = buildChatCompletionsPayloadImpl(
-                config, batch, &result.error, format, cancelFlag);
+                config, batch, &result.error, format, cancelFlag, sshBackend);
             result.cancelled = cancelFlag
                 && cancelFlag->load(std::memory_order_relaxed);
             if (!result.cancelled && result.error.isEmpty() && !payload.isEmpty()) {

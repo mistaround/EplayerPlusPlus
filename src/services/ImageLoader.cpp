@@ -1,5 +1,7 @@
 #include "ImageLoader.h"
+#include "services/SshService.h"
 #include "utils/ImageUtils.h"
+#include "utils/SshTypes.h"
 
 #include <QtConcurrent>
 #include <QMutexLocker>
@@ -298,8 +300,14 @@ void ImageLoader::processQueue()
         // the expensive decode it consults the live generation / keep-set
         // and self-aborts so fast folder switches don't burn CPU.
         auto cancelState = m_thumbnailCancel;
+        std::shared_ptr<SshBackend> sshBackend;
+        {
+            QMutexLocker locker(&m_cacheMutex);
+            sshBackend = m_sshBackend;
+        }
 
-        auto future = QtConcurrent::run(m_decodePool.get(), [request, cancelState, capturedGeneration]() {
+        auto future = QtConcurrent::run(m_decodePool.get(),
+                                        [request, cancelState, capturedGeneration, sshBackend]() {
             const auto makeResult = [&request](const QImage &img,
                                                const QDateTime &mod,
                                                bool fromDisk,
@@ -332,13 +340,25 @@ void ImageLoader::processQueue()
                 return makeResult(QImage(), QDateTime(), false, true);
             }
 
+            const bool isSsh = SshPath::isSshPath(request.imagePath);
+
             // Prefer the mtime captured during the folder scan; only stat the
             // file ourselves when it wasn't provided (single requestThumbnail,
             // full-image path, or a filesystem that couldn't report it). This
             // removes one stat (a network round-trip) per thumbnail.
-            const QDateTime modifiedUtc = request.sourceLastModifiedUtc.isValid()
-                ? request.sourceLastModifiedUtc
-                : sourceLastModifiedUtc(request.imagePath);
+            QDateTime modifiedUtc = request.sourceLastModifiedUtc;
+            if (!modifiedUtc.isValid()) {
+                if (isSsh) {
+                    if (sshBackend) {
+                        SftpEntry entry;
+                        if (sshBackend->statPath(request.imagePath, &entry)) {
+                            modifiedUtc = entry.modifiedUtc;
+                        }
+                    }
+                } else {
+                    modifiedUtc = sourceLastModifiedUtc(request.imagePath);
+                }
+            }
 
             if (QImage disk = tryLoadDiskCachedThumbnail(
                     request.imagePath,
@@ -359,9 +379,22 @@ void ImageLoader::processQueue()
             const Qt::TransformationMode mode = request.highQuality
                 ? Qt::SmoothTransformation
                 : Qt::FastTransformation;
-            QImage generated = ImageUtils::generateThumbnail(
-                request.imagePath, request.thumbnailSize, mode,
-                request.ignoreColorProfile);
+            QImage generated;
+            if (isSsh) {
+                if (sshBackend) {
+                    QByteArray remoteBytes;
+                    if (sshBackend->readFileBytes(request.imagePath, &remoteBytes) &&
+                        !isCancelled()) {
+                        generated = ImageUtils::generateThumbnailFromData(
+                            remoteBytes, request.thumbnailSize, mode,
+                            request.ignoreColorProfile);
+                    }
+                }
+            } else {
+                generated = ImageUtils::generateThumbnail(
+                    request.imagePath, request.thumbnailSize, mode,
+                    request.ignoreColorProfile);
+            }
 
             return makeResult(generated, modifiedUtc, false, false);
         });
@@ -602,12 +635,17 @@ void ImageLoader::processImageQueue()
         }
 
         auto cancelState = m_imageCancel;
+        std::shared_ptr<SshBackend> sshBackend;
+        {
+            QMutexLocker locker(&m_cacheMutex);
+            sshBackend = m_sshBackend;
+        }
         // Snapshot the strip-profile flag for this load so a runtime toggle
         // can't make the in-flight decode disagree with the user's intent.
         const bool ignoreColorProfile = m_ignoreColorProfile.load(std::memory_order_acquire);
         auto future = QtConcurrent::run(m_imageDecodePool.get(),
                                         [request, cancelState, capturedGeneration,
-                                         ignoreColorProfile]() {
+                                         ignoreColorProfile, sshBackend]() {
             const auto isCancelled = [&]() {
                 if (capturedGeneration ==
                     cancelState->generation.load(std::memory_order_acquire)) {
@@ -620,9 +658,20 @@ void ImageLoader::processImageQueue()
                 return std::make_tuple(QImage(), true, ignoreColorProfile,
                                        request.token);
             }
-            QImage image(request.imagePath);
-            if (ignoreColorProfile) {
-                ImageUtils::stripColorProfile(image);
+            QImage image;
+            if (SshPath::isSshPath(request.imagePath)) {
+                if (sshBackend) {
+                    QByteArray remoteBytes;
+                    if (sshBackend->readFileBytes(request.imagePath, &remoteBytes) &&
+                        !isCancelled()) {
+                        image = ImageUtils::decodeImageFromData(remoteBytes, ignoreColorProfile);
+                    }
+                }
+            } else {
+                image = QImage(request.imagePath);
+                if (ignoreColorProfile) {
+                    ImageUtils::stripColorProfile(image);
+                }
             }
             if (isCancelled()) {
                 return std::make_tuple(QImage(), true, ignoreColorProfile,
@@ -984,6 +1033,17 @@ void ImageLoader::setIgnoreColorProfile(bool enabled)
     }
     m_thumbnailCancel->generation.fetch_add(1, std::memory_order_release);
     m_imageCancel->generation.fetch_add(1, std::memory_order_release);
+}
+
+void ImageLoader::setSshService(SshService *sshService)
+{
+    setSshBackend(sshService ? sshService->backend() : std::shared_ptr<SshBackend>{});
+}
+
+void ImageLoader::setSshBackend(std::shared_ptr<SshBackend> sshBackend)
+{
+    QMutexLocker locker(&m_cacheMutex);
+    m_sshBackend = std::move(sshBackend);
 }
 
 QHash<QString, qint64> ImageLoader::thumbnailMetrics() const

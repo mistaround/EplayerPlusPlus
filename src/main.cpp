@@ -2,10 +2,15 @@
 #include <QIcon>
 #include "app/MainWindow.h"
 #include "services/SettingsManager.h"
+#include "services/SshAskPass.h"
 #include "styles/FluentStyle.h"
 
 int main(int argc, char *argv[])
 {
+    if (SshAskPass::isAskPassInvocation()) {
+        return SshAskPass::runAskPassHelper(argc, argv);
+    }
+
     QApplication app(argc, argv);
 
     // Application metadata

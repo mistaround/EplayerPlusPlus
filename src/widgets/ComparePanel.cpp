@@ -7,8 +7,10 @@
 #include "services/ImageLoader.h"
 #include "services/ImageMarkManager.h"
 #include "services/SettingsManager.h"
+#include "services/SshService.h"
 #include "styles/FluentStyle.h"
 #include "models/CompareSession.h"
+#include "utils/SshTypes.h"
 
 #include <QClipboard>
 #include <QGridLayout>
@@ -472,6 +474,17 @@ void ComparePanel::setImageMarkManager(ImageMarkManager *manager)
     for (int i = 0; i < m_cells.size(); ++i) {
         setupMarkButtonsForCell(i);
         updateMarkButtonsForCell(i);
+    }
+}
+
+void ComparePanel::setSshService(SshService *sshService)
+{
+    m_sshService = sshService;
+    const auto backend = m_sshService ? m_sshService->backend() : std::shared_ptr<SshBackend>{};
+    for (auto &cell : m_cells) {
+        if (cell.imageWidget) {
+            cell.imageWidget->setSshBackend(backend);
+        }
     }
 }
 
@@ -1284,14 +1297,21 @@ ComparePanel::ImageCell ComparePanel::createCell(const QString &folderPath)
     cell.indexBadge->installEventFilter(this);
     identityRow->addWidget(cell.indexBadge, 0, Qt::AlignTop);
 
-    QString folderName = QDir(folderPath).dirName();
+    const QString sshServerName = (SshPath::isSshPath(folderPath) && m_sshService)
+        ? m_sshService->serverDisplayName(SshPath::serverId(folderPath))
+        : QString();
+    QString folderName = SshPath::isSshPath(folderPath)
+        ? SshPath::displayName(folderPath, sshServerName)
+        : QDir(folderPath).dirName();
     cell.headerLabel = new ElidingTwoLineLabel(
         QStringLiteral("%1\n%2").arg(tr("未选择图片"), folderName),
         headerWidget);
     cell.headerLabel->setObjectName(QStringLiteral("compareCellHeaderLabel"));
     cell.headerLabel->setAlignment(Qt::AlignLeft | Qt::AlignTop);
     cell.headerLabel->setMinimumWidth(0);
-    cell.headerLabel->setToolTip(folderName);
+    cell.headerLabel->setToolTip(SshPath::isSshPath(folderPath)
+                                     ? SshPath::displayLocation(folderPath, sshServerName)
+                                     : folderName);
     cell.headerLabel->setStyleSheet(
         "QLabel { background-color: palette(base); color: palette(window-text); "
         "padding: 0px; border: none; font-size: 11px; font-weight: 500; }");
@@ -1371,6 +1391,7 @@ ComparePanel::ImageCell ComparePanel::createCell(const QString &folderPath)
         "QWidget { background-color: palette(alternate-base); border: 1px solid palette(mid); border-radius: 6px; }");
 
     cell.imageWidget = new ZoomableImageWidget(cell.imageContainer);
+    cell.imageWidget->setSshBackend(m_sshService ? m_sshService->backend() : std::shared_ptr<SshBackend>{});
     cell.imageWidget->setMagnifierEnabled(m_magnifierEnabled);
     cell.imageWidget->setMagnifierAnchor(m_magnifierAnchor);
     cell.imageWidget->setMagnifierParameters(m_magnification, m_magnifierSize);
@@ -2623,23 +2644,34 @@ void ComparePanel::updateCellHeader(int cellIndex)
     }
 
     const QString displayName = cellDisplayName(cellIndex);
+    const QString sshServerName = (SshPath::isSshPath(cell.folderPath) && m_sshService)
+        ? m_sshService->serverDisplayName(SshPath::serverId(cell.folderPath))
+        : QString();
+    const QString folderLocation = SshPath::isSshPath(cell.folderPath)
+        ? SshPath::displayLocation(cell.folderPath, sshServerName)
+        : cell.folderPath;
     if (cell.imagePath.isEmpty()) {
         cell.headerLabel->setText(
             QStringLiteral("%1\n%2").arg(tr("未选择图片"), displayName));
         cell.headerLabel->setToolTip(QStringLiteral("%1\n%2")
-                                         .arg(displayName, cell.folderPath));
+                                         .arg(displayName, folderLocation));
         updateImageNameOverlay(cellIndex);
         return;
     }
 
-    QString imageLabel = QFileInfo(cell.imagePath).fileName();
+    QString imageLabel = SshPath::isSshPath(cell.imagePath)
+        ? SshPath::fileName(cell.imagePath)
+        : QFileInfo(cell.imagePath).fileName();
+    const QString imageLocation = SshPath::isSshPath(cell.imagePath)
+        ? SshPath::displayLocation(cell.imagePath, sshServerName)
+        : cell.imagePath;
     if (!cell.originalImage.isNull()) {
         imageLabel += QStringLiteral("  ·  %1 × %2")
                           .arg(cell.originalImage.width()).arg(cell.originalImage.height());
     }
     cell.headerLabel->setText(QStringLiteral("%1\n%2").arg(imageLabel, displayName));
     cell.headerLabel->setToolTip(QStringLiteral("%1\n%2\n%3")
-                                     .arg(displayName, imageLabel, cell.imagePath));
+                                     .arg(displayName, imageLabel, imageLocation));
     updateImageNameOverlay(cellIndex);
 }
 
@@ -2690,6 +2722,16 @@ QString ComparePanel::cellDisplayName(int cellIndex) const
     const ImageCell &cell = m_cells[cellIndex];
     if (!cell.customDisplayName.isEmpty()) {
         return cell.customDisplayName;
+    }
+
+    if (SshPath::isSshPath(cell.folderPath)) {
+        const QString serverName = m_sshService
+            ? m_sshService->serverDisplayName(SshPath::serverId(cell.folderPath))
+            : QString();
+        const QString name = SshPath::displayName(cell.folderPath, serverName);
+        if (!name.isEmpty()) {
+            return name;
+        }
     }
 
     const QString folderName = QDir(cell.folderPath).dirName();
@@ -3021,12 +3063,12 @@ void ComparePanel::onMarkChanged(const QString &folderPath,
 {
     Q_UNUSED(category);
 
-    const QString changedFolder = QDir::cleanPath(QFileInfo(folderPath).absoluteFilePath());
-    const QString changedImage = QDir::cleanPath(QFileInfo(imagePath).absoluteFilePath());
+    const QString changedFolder = ImageMarkManager::normalizeFolderPath(folderPath);
+    const QString changedImage = ImageMarkManager::normalizeImagePath(imagePath);
 
     for (int i = 0; i < m_cells.size(); ++i) {
-        const QString cellFolder = QDir::cleanPath(QFileInfo(m_cells[i].folderPath).absoluteFilePath());
-        const QString cellImage = QDir::cleanPath(QFileInfo(m_cells[i].imagePath).absoluteFilePath());
+        const QString cellFolder = ImageMarkManager::normalizeFolderPath(m_cells[i].folderPath);
+        const QString cellImage = ImageMarkManager::normalizeImagePath(m_cells[i].imagePath);
         if (cellFolder == changedFolder && cellImage == changedImage) {
             updateMarkButtonsForCell(i);
         }

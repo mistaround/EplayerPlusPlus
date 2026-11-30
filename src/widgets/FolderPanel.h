@@ -1,29 +1,38 @@
 #ifndef FOLDERPANEL_H
 #define FOLDERPANEL_H
 
+#include "utils/SshTypes.h"
+
 #include <QWidget>
 
 class QTreeView;
 class QToolBar;
+class QToolButton;
 class QLineEdit;
 class QLabel;
 class FolderModel;
 class SettingsManager;
+class SshService;
 
 /**
- * @brief Left-side folder management panel.
+ * @brief Left-side folder & SSH server management panel.
  *
- * Contains a QTreeView displaying user-added folders with their subdirectories,
- * and a toolbar with Add, Refresh, and Clear buttons.
- * Supports right-click context menu with Delete, Refresh, and Add to Compare actions.
+ * Contains a QTreeView displaying user-added local folders and SSH servers
+ * with their lazily-loaded subdirectories. Supports right-click context menus
+ * for Add to Compare, Export Categories, Copy Path, Refresh, Delete, and
+ * SSH server actions (Edit, Jump to Remote Path, Disconnect).
  */
 class FolderPanel : public QWidget
 {
     Q_OBJECT
 
 public:
-    explicit FolderPanel(SettingsManager *settingsManager, QWidget *parent = nullptr);
+    explicit FolderPanel(SettingsManager *settingsManager,
+                         QWidget *parent = nullptr,
+                         SshService *sshService = nullptr);
     ~FolderPanel() override;
+
+    void setSshService(SshService *sshService);
 
     /**
      * @brief Get the folder model.
@@ -32,19 +41,21 @@ public:
 
 public slots:
     void addFolderViaDialog();
+    void addSshServerViaDialog();
+    void importSshConfigViaDialog();
     void refreshFolders();
     void clearFolders();
 
 signals:
     /**
-     * @brief Emitted when a folder is requested to be added to comparison.
-     * @param path Absolute path of the folder.
+     * @brief Emitted when a folder (local or SSH) is requested to be added to comparison.
+     * @param path Absolute local path or virtual ssh:// path of the folder.
      */
     void addToCompareRequested(const QString &path);
 
     /**
      * @brief Emitted when the user requests exporting a folder's classification.
-     * @param path Absolute path of the folder.
+     * @param path Absolute local path or virtual ssh:// path of the folder.
      */
     void exportCategoriesRequested(const QString &path);
 
@@ -55,16 +66,23 @@ private slots:
 private:
     void setupUi();
     void setupConnections();
+    void connectSshService();
+    void openSshServerDialog(int initialTab);
+    void editSshServerViaDialog(const QString &serverId);
+    void openRemoteDirectoryForServer(const QString &serverId);
     void saveFolderList();
     void restoreFolderList();
+    void restoreSshServers();
     void syncRootList();
 
     QTreeView *m_treeView = nullptr;
     QToolBar *m_toolBar = nullptr;
     QLineEdit *m_pathInput = nullptr;
+    QToolButton *m_addSshButton = nullptr;
     QLabel *m_statusLabel = nullptr;
     FolderModel *m_folderModel = nullptr;
     SettingsManager *m_settingsManager = nullptr;
+    SshService *m_sshService = nullptr;
 };
 
 #endif // FOLDERPANEL_H

@@ -1,4 +1,7 @@
 #include "FolderModel.h"
+
+#include "services/SshService.h"
+#include "styles/FluentStyle.h"
 #include "utils/FileUtils.h"
 
 #include <QDir>
@@ -18,6 +21,16 @@ FolderModel::~FolderModel()
     qDeleteAll(m_rootNodes);
 }
 
+void FolderModel::setSshService(SshService *sshService)
+{
+    setSshBackend(sshService ? sshService->backend() : std::shared_ptr<SshBackend>{});
+}
+
+void FolderModel::setSshBackend(std::shared_ptr<SshBackend> sshBackend)
+{
+    m_sshBackend = std::move(sshBackend);
+}
+
 // ---- QAbstractItemModel interface ----
 
 QModelIndex FolderModel::index(int row, int column, const QModelIndex &parent) const
@@ -27,7 +40,6 @@ QModelIndex FolderModel::index(int row, int column, const QModelIndex &parent) c
     }
 
     if (!parent.isValid()) {
-        // Root level
         if (row >= 0 && row < m_rootNodes.size()) {
             return createIndex(row, 0, m_rootNodes[row]);
         }
@@ -55,9 +67,7 @@ QModelIndex FolderModel::parent(const QModelIndex &child) const
 
     FolderNode *parentNode = childNode->parent;
 
-    // Find the row of the parent
     if (!parentNode->parent) {
-        // Parent is a root node
         const int row = parentNode->rowInParent;
         if (row < 0 || row >= m_rootNodes.size()) {
             return QModelIndex();
@@ -65,7 +75,6 @@ QModelIndex FolderModel::parent(const QModelIndex &child) const
         return createIndex(row, 0, parentNode);
     }
 
-    // Parent is a child of some other node
     const int row = parentNode->rowInParent;
     if (row < 0 || row >= parentNode->parent->children.size()) {
         return QModelIndex();
@@ -103,13 +112,39 @@ QVariant FolderModel::data(const QModelIndex &index, int role) const
     case Qt::DisplayRole:
         return node->displayName;
     case Qt::DecorationRole:
+        if (node->isSshServerRoot) {
+            return FluentStyle::icon(FluentStyle::Icon::Server);
+        }
         return m_iconProvider.icon(QFileIconProvider::Folder);
-    case Qt::ToolTipRole:
+    case Qt::ToolTipRole: {
+        if (node->isSsh) {
+            QString serverInfo = node->serverLabel;
+            if (!node->serverSummary.isEmpty() && node->serverSummary != node->serverLabel) {
+                serverInfo = QStringLiteral("%1 (%2)").arg(node->serverLabel, node->serverSummary);
+            }
+            if (serverInfo.isEmpty() && m_sshBackend) {
+                serverInfo = m_sshBackend->serverDisplayName(node->serverId);
+            }
+            QString tip = SshPath::displayLocation(node->path, serverInfo);
+            if (!node->lastError.isEmpty()) {
+                tip += QStringLiteral("\n%1").arg(tr("错误：%1").arg(node->lastError));
+            }
+            return tip;
+        }
         return node->path;
+    }
     case PathRole:
         return node->path;
     case IsRootRole:
         return (node->parent == nullptr);
+    case IsSshRole:
+        return node->isSsh;
+    case IsSshServerRootRole:
+        return node->isSshServerRoot;
+    case ServerIdRole:
+        return node->serverId;
+    case LastErrorRole:
+        return node->lastError;
     default:
         return QVariant();
     }
@@ -127,8 +162,7 @@ bool FolderModel::hasChildren(const QModelIndex &parent) const
     }
 
     // Optimistic strategy: assume unfetched nodes have children.
-    // This avoids synchronous disk I/O (which blocks the GUI on network folders).
-    // The expand arrow will disappear after fetch if no children are found.
+    // This avoids synchronous disk/network I/O on the GUI thread.
     if (!node->fetched) {
         return true;
     }
@@ -158,29 +192,44 @@ void FolderModel::fetchMore(const QModelIndex &parent)
     }
 
     node->fetching = true;
+    node->lastError.clear();
     emit fetchStarted(parent);
 
-    // Capture the path for the worker thread (safe to use since path is immutable)
-    QString path = node->path;
+    const QString path = node->path;
+    const bool isSsh = node->isSsh;
+    auto sshBackend = m_sshBackend;
 
-    // Run directory scan in a background thread
-    QFuture<QStringList> future = QtConcurrent::run([path]() {
-        return FileUtils::getSubdirectories(path);
+    QFuture<FetchResult> future = QtConcurrent::run([path, isSsh, sshBackend]() {
+        FetchResult res;
+        if (isSsh) {
+            if (!sshBackend) {
+                res.ok = false;
+                res.error = QObject::tr("SSH 服务未初始化");
+                return res;
+            }
+            res.subdirs = sshBackend->listSubdirectories(path, &res.resolvedPath, &res.error);
+            res.ok = res.error.isEmpty();
+            return res;
+        }
+
+        res.subdirs = FileUtils::getSubdirectories(path);
+        res.ok = true;
+        return res;
     });
 
-    auto *watcher = new QFutureWatcher<QStringList>(this);
+    auto *watcher = new QFutureWatcher<FetchResult>(this);
     m_activeWatchers.insert(node, watcher);
     const quint64 nodeGeneration = node->generation;
 
-    connect(watcher, &QFutureWatcher<QStringList>::finished, this,
+    connect(watcher, &QFutureWatcher<FetchResult>::finished, this,
             [this, node, nodeGeneration, watcher]() {
-        QStringList subdirs = watcher->result();
+        const FetchResult result = watcher->result();
         auto activeIt = m_activeWatchers.find(node);
         if (activeIt != m_activeWatchers.end() && activeIt.value() == watcher) {
             m_activeWatchers.erase(activeIt);
         }
         watcher->deleteLater();
-        onFetchFinished(node, nodeGeneration, subdirs);
+        onFetchFinished(node, nodeGeneration, result);
     });
 
     watcher->setFuture(future);
@@ -195,21 +244,173 @@ bool FolderModel::addFolder(const QString &path)
         return false;
     }
 
-    QString absPath = fi.absoluteFilePath();
+    const QString absPath = fi.absoluteFilePath();
 
-    // Check for duplicates
     for (const FolderNode *node : m_rootNodes) {
-        if (node->path == absPath) {
+        if (!node->isSsh && node->path == absPath) {
             return false;
         }
     }
 
-    int row = m_rootNodes.size();
-    beginInsertRows(QModelIndex(), row, row);
+    // Insert local folders before SSH server roots for a clean visual grouping.
+    int insertRow = 0;
+    while (insertRow < m_rootNodes.size() && !m_rootNodes[insertRow]->isSsh) {
+        ++insertRow;
+    }
+
+    beginInsertRows(QModelIndex(), insertRow, insertRow);
 
     auto *node = new FolderNode();
     node->path = absPath;
     node->displayName = QDir(absPath).dirName();
+    if (node->displayName.isEmpty()) {
+        node->displayName = absPath;
+    }
+    node->parent = nullptr;
+    node->rowInParent = insertRow;
+    node->generation = m_nextNodeGeneration++;
+    m_rootNodes.insert(insertRow, node);
+    m_liveNodes.insert(node);
+    reindexRoots();
+
+    endInsertRows();
+    return true;
+}
+
+bool FolderModel::addSshServer(const SshServerConfig &config)
+{
+    if (!config.isValid() || config.id.trimmed().isEmpty()) {
+        return false;
+    }
+
+    for (const FolderNode *node : m_rootNodes) {
+        if (node->isSshServerRoot && node->serverId == config.id) {
+            return false;
+        }
+    }
+
+    const int row = m_rootNodes.size();
+    beginInsertRows(QModelIndex(), row, row);
+
+    const QString initial = config.normalizedInitialPath();
+    auto *node = new FolderNode();
+    node->path = SshPath::make(config.id, initial);
+    node->serverId = config.id;
+    node->serverLabel = config.effectiveDisplayName();
+    node->serverSummary = config.targetSummary();
+    node->displayName = formatSshServerRootLabel(node->serverLabel, initial);
+    node->isSsh = true;
+    node->isSshServerRoot = true;
+    node->parent = nullptr;
+    node->rowInParent = row;
+    node->generation = m_nextNodeGeneration++;
+    m_rootNodes.append(node);
+    m_liveNodes.insert(node);
+
+    endInsertRows();
+    return true;
+}
+
+bool FolderModel::updateSshServer(const SshServerConfig &config)
+{
+    if (!config.isValid() || config.id.trimmed().isEmpty()) {
+        return false;
+    }
+
+    for (int i = 0; i < m_rootNodes.size(); ++i) {
+        FolderNode *node = m_rootNodes[i];
+        if (!node->isSshServerRoot || node->serverId != config.id) {
+            continue;
+        }
+
+        const QModelIndex idx = index(i, 0);
+        cancelWatchersForSubtree(node);
+        if (!node->children.isEmpty()) {
+            beginRemoveRows(idx, 0, node->children.size() - 1);
+            clearChildren(node);
+            endRemoveRows();
+        }
+
+        const QString initial = config.normalizedInitialPath();
+        node->path = SshPath::make(config.id, initial);
+        node->serverLabel = config.effectiveDisplayName();
+        node->serverSummary = config.targetSummary();
+        node->displayName = formatSshServerRootLabel(node->serverLabel, initial);
+        node->lastError.clear();
+        node->fetched = false;
+        node->fetching = false;
+        emit dataChanged(idx, idx);
+        return true;
+    }
+    return false;
+}
+
+bool FolderModel::removeSshServer(const QString &serverId)
+{
+    bool removedAny = false;
+    for (int i = m_rootNodes.size() - 1; i >= 0; --i) {
+        if (m_rootNodes[i]->isSsh && m_rootNodes[i]->serverId == serverId) {
+            if (removeFolder(index(i, 0))) {
+                removedAny = true;
+            }
+        }
+    }
+    return removedAny;
+}
+
+void FolderModel::setSshServers(const QList<SshServerConfig> &servers)
+{
+    // Remove existing SSH server roots, keep local folders intact.
+    for (int i = m_rootNodes.size() - 1; i >= 0; --i) {
+        if (m_rootNodes[i]->isSshServerRoot) {
+            removeFolder(index(i, 0));
+        }
+    }
+    for (const SshServerConfig &config : servers) {
+        addSshServer(config);
+    }
+}
+
+bool FolderModel::addSshFolder(const QString &sshPath, const QString &displayLabel)
+{
+    const SshPath::Parsed parsed = SshPath::parse(sshPath);
+    if (!parsed.valid) {
+        return false;
+    }
+
+    const QString normalized = SshPath::make(parsed.serverId, parsed.remotePath);
+    for (const FolderNode *node : m_rootNodes) {
+        if (node->isSsh && node->path == normalized) {
+            return false;
+        }
+    }
+
+    QString serverLabel;
+    QString serverSummary;
+    if (m_sshBackend) {
+        SshServerConfig cfg;
+        if (m_sshBackend->findServer(parsed.serverId, &cfg)) {
+            serverLabel = cfg.effectiveDisplayName();
+            serverSummary = cfg.targetSummary();
+        }
+    }
+    if (serverLabel.isEmpty()) {
+        serverLabel = parsed.serverId;
+    }
+
+    const int row = m_rootNodes.size();
+    beginInsertRows(QModelIndex(), row, row);
+
+    auto *node = new FolderNode();
+    node->path = normalized;
+    node->serverId = parsed.serverId;
+    node->serverLabel = serverLabel;
+    node->serverSummary = serverSummary;
+    node->displayName = !displayLabel.trimmed().isEmpty()
+        ? displayLabel.trimmed()
+        : formatSshServerRootLabel(serverLabel, parsed.remotePath);
+    node->isSsh = true;
+    node->isSshServerRoot = false;
     node->parent = nullptr;
     node->rowInParent = row;
     node->generation = m_nextNodeGeneration++;
@@ -228,27 +429,21 @@ bool FolderModel::removeFolder(const QModelIndex &index)
 
     FolderNode *node = nodeFromIndex(index);
     if (!node || node->parent != nullptr) {
-        // Can only remove root folders
         return false;
     }
 
     const int row = node->rowInParent;
-    if (row < 0) {
+    if (row < 0 || row >= m_rootNodes.size()) {
         return false;
     }
 
-    // Cancel any in-flight fetch for this folder or its expanded descendants
-    // before freeing them. A per-node generation also protects against address
-    // reuse (ABA), so stale async results cannot populate a replacement node.
     cancelWatchersForSubtree(node);
 
     beginRemoveRows(QModelIndex(), row, row);
     m_rootNodes.removeAt(row);
     unregisterSubtree(node);
     delete node;
-    for (int i = row; i < m_rootNodes.size(); ++i) {
-        m_rootNodes[i]->rowInParent = i;
-    }
+    reindexRoots();
     endRemoveRows();
 
     return true;
@@ -265,21 +460,18 @@ void FolderModel::refreshFolder(const QModelIndex &index)
         return;
     }
 
-    // Refresh deletes the complete descendant subtree, so detach every watcher
-    // in it before any node address can be reused.
     cancelWatchersForSubtree(node);
 
-    // Clear and re-fetch children
     if (!node->children.isEmpty()) {
         beginRemoveRows(index, 0, node->children.size() - 1);
         clearChildren(node);
         endRemoveRows();
     }
 
+    node->lastError.clear();
     node->fetched = false;
     node->fetching = false;
 
-    // Notify views that this node might have children again
     emit dataChanged(index, index);
 }
 
@@ -305,6 +497,15 @@ void FolderModel::clearAll()
     endResetModel();
 }
 
+void FolderModel::clearLocalFolders()
+{
+    for (int i = m_rootNodes.size() - 1; i >= 0; --i) {
+        if (!m_rootNodes[i]->isSsh) {
+            removeFolder(index(i, 0));
+        }
+    }
+}
+
 QString FolderModel::filePath(const QModelIndex &index) const
 {
     if (!index.isValid()) {
@@ -325,35 +526,121 @@ bool FolderModel::isRootFolder(const QModelIndex &index) const
     return node && (node->parent == nullptr);
 }
 
+bool FolderModel::isSshItem(const QModelIndex &index) const
+{
+    FolderNode *node = nodeFromIndex(index);
+    return node && node->isSsh;
+}
+
+bool FolderModel::isSshServerRoot(const QModelIndex &index) const
+{
+    FolderNode *node = nodeFromIndex(index);
+    return node && node->isSshServerRoot;
+}
+
+QString FolderModel::sshServerId(const QModelIndex &index) const
+{
+    FolderNode *node = nodeFromIndex(index);
+    return node ? node->serverId : QString();
+}
+
+QString FolderModel::lastError(const QModelIndex &index) const
+{
+    FolderNode *node = nodeFromIndex(index);
+    return node ? node->lastError : QString();
+}
+
+QModelIndex FolderModel::indexForSshServer(const QString &serverId) const
+{
+    for (int i = 0; i < m_rootNodes.size(); ++i) {
+        if (m_rootNodes[i]->isSshServerRoot && m_rootNodes[i]->serverId == serverId) {
+            return index(i, 0);
+        }
+    }
+    return QModelIndex();
+}
+
 QStringList FolderModel::rootFolderPaths() const
 {
     QStringList paths;
+    paths.reserve(m_rootNodes.size());
     for (const FolderNode *node : m_rootNodes) {
         paths << node->path;
     }
     return paths;
 }
 
+QStringList FolderModel::localRootFolderPaths() const
+{
+    QStringList paths;
+    for (const FolderNode *node : m_rootNodes) {
+        if (!node->isSsh) {
+            paths << node->path;
+        }
+    }
+    return paths;
+}
+
+int FolderModel::sshServerRootCount() const
+{
+    int count = 0;
+    for (const FolderNode *node : m_rootNodes) {
+        if (node->isSshServerRoot) {
+            ++count;
+        }
+    }
+    return count;
+}
+
 void FolderModel::setRootFolders(const QStringList &paths)
 {
+    // Preserve SSH root nodes across local-folder reset.
+    QList<FolderNode *> preservedSsh;
+    for (FolderNode *node : m_rootNodes) {
+        if (node->isSsh) {
+            cancelWatchersForSubtree(node);
+            preservedSsh.append(node);
+        }
+    }
+
     cancelAllWatchers();
     beginResetModel();
-    m_liveNodes.clear();
-    qDeleteAll(m_rootNodes);
+
+    for (FolderNode *node : m_rootNodes) {
+        if (!node->isSsh) {
+            unregisterSubtree(node);
+            delete node;
+        }
+    }
     m_rootNodes.clear();
 
+    QSet<QString> seenLocal;
     for (const QString &path : paths) {
         QFileInfo fi(path);
         if (fi.exists() && fi.isDir()) {
+            const QString absPath = fi.absoluteFilePath();
+            if (seenLocal.contains(absPath)) {
+                continue;
+            }
+            seenLocal.insert(absPath);
+
             auto *node = new FolderNode();
-            node->path = fi.absoluteFilePath();
-            node->displayName = QDir(node->path).dirName();
+            node->path = absPath;
+            node->displayName = QDir(absPath).dirName();
+            if (node->displayName.isEmpty()) {
+                node->displayName = absPath;
+            }
             node->parent = nullptr;
             node->rowInParent = m_rootNodes.size();
             node->generation = m_nextNodeGeneration++;
             m_rootNodes.append(node);
             m_liveNodes.insert(node);
         }
+    }
+
+    for (FolderNode *sshNode : preservedSsh) {
+        sshNode->rowInParent = m_rootNodes.size();
+        m_rootNodes.append(sshNode);
     }
 
     endResetModel();
@@ -375,11 +662,6 @@ QModelIndex FolderModel::indexFromNode(FolderNode *node) const
         return QModelIndex();
     }
 
-    if (!node->parent) {
-        const int row = node->rowInParent;
-        return (row >= 0) ? createIndex(row, 0, node) : QModelIndex();
-    }
-
     const int row = node->rowInParent;
     return (row >= 0) ? createIndex(row, 0, node) : QModelIndex();
 }
@@ -391,13 +673,20 @@ void FolderModel::populateChildren(FolderNode *node, const QStringList &subdirs)
     }
 
     if (!subdirs.isEmpty()) {
-        QModelIndex parentIndex = indexFromNode(node);
+        const QModelIndex parentIndex = indexFromNode(node);
         beginInsertRows(parentIndex, 0, subdirs.size() - 1);
 
         for (const QString &subdir : subdirs) {
             auto *child = new FolderNode();
             child->path = subdir;
-            child->displayName = QDir(subdir).dirName();
+            child->isSsh = node->isSsh;
+            child->isSshServerRoot = false;
+            child->serverId = node->serverId;
+            child->serverLabel = node->serverLabel;
+            child->serverSummary = node->serverSummary;
+            child->displayName = node->isSsh
+                ? SshPath::fileName(subdir)
+                : QDir(subdir).dirName();
             child->parent = node;
             child->rowInParent = node->children.size();
             child->generation = m_nextNodeGeneration++;
@@ -434,18 +723,34 @@ void FolderModel::unregisterSubtree(FolderNode *node)
     m_liveNodes.remove(node);
 }
 
-void FolderModel::onFetchFinished(FolderNode *node, quint64 generation,
-                                  const QStringList &subdirs)
+void FolderModel::onFetchFinished(FolderNode *node, quint64 generation, const FetchResult &result)
 {
-    // O(1) lifetime validation. A DFS over the whole tree on every completed
-    // directory fetch made broad expanded trees increasingly expensive.
     if (!m_liveNodes.contains(node) || node->generation != generation) {
-        return;  // Node was deleted while async fetch was running
+        return;
     }
 
-    populateChildren(node, subdirs);
+    const QModelIndex idx = indexFromNode(node);
+    if (!result.ok) {
+        node->fetching = false;
+        node->fetched = false;
+        node->lastError = result.error;
+        emit dataChanged(idx, idx);
+        emit fetchFailed(idx, result.error);
+        emit fetchFinished(idx);
+        return;
+    }
 
-    QModelIndex idx = indexFromNode(node);
+    node->lastError.clear();
+    if (node->isSsh && !result.resolvedPath.isEmpty() && node->path != result.resolvedPath) {
+        node->path = result.resolvedPath;
+        if (node->isSshServerRoot) {
+            node->displayName = formatSshServerRootLabel(
+                node->serverLabel, SshPath::remotePath(node->path));
+        }
+        emit dataChanged(idx, idx);
+    }
+
+    populateChildren(node, result.subdirs);
     emit fetchFinished(idx);
 }
 
@@ -455,8 +760,6 @@ void FolderModel::cancelWatchersForSubtree(FolderNode *node)
         return;
     }
     if (auto *watcher = m_activeWatchers.take(node)) {
-        // Detach the finished-slot first so it can't run against the node we are
-        // about to delete, then cancel/destroy the watcher.
         watcher->disconnect();
         watcher->cancel();
         watcher->deleteLater();
@@ -474,4 +777,22 @@ void FolderModel::cancelAllWatchers()
         it.value()->deleteLater();
     }
     m_activeWatchers.clear();
+}
+
+void FolderModel::reindexRoots()
+{
+    for (int i = 0; i < m_rootNodes.size(); ++i) {
+        m_rootNodes[i]->rowInParent = i;
+    }
+}
+
+QString FolderModel::formatSshServerRootLabel(const QString &serverLabel,
+                                              const QString &remotePath)
+{
+    const QString label = serverLabel.trimmed();
+    const QString remote = remotePath.trimmed();
+    if (remote.isEmpty()) {
+        return label;
+    }
+    return QStringLiteral("%1 (%2)").arg(label, remote);
 }

@@ -1,11 +1,17 @@
 #include <QTest>
+#include <QDir>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QSettings>
+#include <QSignalSpy>
 #include <QTemporaryDir>
+#include <QToolButton>
+#include <QTreeView>
 
+#include "MockSftpDevice.h"
 #include "models/FolderModel.h"
 #include "services/SettingsManager.h"
+#include "services/SshService.h"
 #include "widgets/FolderPanel.h"
 
 class tst_FolderPanel : public QObject
@@ -19,6 +25,8 @@ private slots:
     void enterInvalidPathAndPressReturn_doesNotAddFolder();
     void rootFolderSummaryList_isNotShown();
     void pathInput_scalesHeightWithLargerFont();
+    void sshServer_appearsInTreeAndBrowsesRemoteDirectories();
+    void sshPathInput_resolvesServerNameAndAddsRemoteRoot();
 };
 
 void tst_FolderPanel::init()
@@ -101,6 +109,78 @@ void tst_FolderPanel::pathInput_scalesHeightWithLargerFont()
              qPrintable(QStringLiteral("expected height > 30 for 18pt font, got %1")
                             .arg(pathInput->sizeHint().height())));
     QVERIFY(pathInput->height() >= pathInput->fontMetrics().height());
+}
+
+void tst_FolderPanel::sshServer_appearsInTreeAndBrowsesRemoteDirectories()
+{
+    QTemporaryDir remoteRoot;
+    QVERIFY(remoteRoot.isValid());
+    QVERIFY(QDir(remoteRoot.path()).mkpath(QStringLiteral("exp1/camA")));
+    QVERIFY(QDir(remoteRoot.path()).mkpath(QStringLiteral("exp2")));
+
+    SettingsManager settingsManager;
+    SshService sshService(&settingsManager);
+    const QString rootPath = remoteRoot.path();
+    sshService.backend()->setTransportFactory(
+        [rootPath](const SshServerConfig &, const QString &, QString *) {
+            SshBackend::CustomTransport t;
+            t.device = std::make_unique<MockSftpDevice>(rootPath, QStringLiteral("/home/ml"));
+            return t;
+        });
+
+    FolderPanel panel(&settingsManager, nullptr, &sshService);
+    panel.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&panel));
+
+    auto *sshButton = panel.findChild<QToolButton *>(QStringLiteral("addSshServerButton"));
+    QVERIFY(sshButton != nullptr);
+    QVERIFY(!sshButton->icon().isNull());
+
+    SshServerConfig srv;
+    srv.name = QStringLiteral("GPU-Cluster");
+    srv.host = QStringLiteral("gpu.local");
+    srv.username = QStringLiteral("ml");
+    srv.initialPath = QStringLiteral("~");
+    srv = sshService.addServer(srv);
+
+    QCOMPARE(panel.folderModel()->rowCount(), 1);
+    const QModelIndex srvIdx = panel.folderModel()->index(0, 0);
+    QVERIFY(panel.folderModel()->isSshServerRoot(srvIdx));
+
+    auto *tree = panel.findChild<QTreeView *>(QStringLiteral("folderTreeView"));
+    QVERIFY(tree != nullptr);
+
+    QSignalSpy fetchSpy(panel.folderModel(), &FolderModel::fetchFinished);
+    tree->expand(srvIdx);
+    QVERIFY(fetchSpy.wait(5000));
+    QCOMPARE(panel.folderModel()->rowCount(srvIdx), 2);
+}
+
+void tst_FolderPanel::sshPathInput_resolvesServerNameAndAddsRemoteRoot()
+{
+    SettingsManager settingsManager;
+    SshService sshService(&settingsManager);
+
+    SshServerConfig srv;
+    srv.name = QStringLiteral("lab-box");
+    srv.host = QStringLiteral("10.0.0.2");
+    srv.initialPath = QStringLiteral("~");
+    srv = sshService.addServer(srv);
+
+    FolderPanel panel(&settingsManager, nullptr, &sshService);
+    panel.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&panel));
+
+    auto *pathInput = panel.findChild<QLineEdit *>(QStringLiteral("folderPathInput"));
+    QVERIFY(pathInput != nullptr);
+    pathInput->setFocus();
+    QTest::keyClicks(pathInput, QStringLiteral("ssh://lab-box/data/outputs"));
+    QTest::keyClick(pathInput, Qt::Key_Return);
+
+    QCOMPARE(panel.folderModel()->rowCount(), 2);
+    const QModelIndex addedIdx = panel.folderModel()->index(1, 0);
+    QCOMPARE(panel.folderModel()->filePath(addedIdx),
+             SshPath::make(srv.id, QStringLiteral("/data/outputs")));
 }
 
 QTEST_MAIN(tst_FolderPanel)

@@ -157,6 +157,7 @@ void tst_MainWindow::commandBar_usesVectorIconsAndCleanThresholdReadout()
 
     const QStringList expectedIconButtons = {
         QStringLiteral("添加"),
+        QStringLiteral("添加 SSH"),
         QStringLiteral("刷新"),
         QStringLiteral("清空"),
         QStringLiteral("交换"),

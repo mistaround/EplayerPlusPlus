@@ -1,4 +1,5 @@
 #include "ImageContextMenu.h"
+#include "utils/SshTypes.h"
 
 #include <QAction>
 #include <QCoreApplication>
@@ -24,7 +25,7 @@ QString actionText(const char *sourceText)
 
 bool isExistingFile(const QString &path)
 {
-    return !path.isEmpty() && QFileInfo(path).isFile();
+    return !path.isEmpty() && !SshPath::isSshPath(path) && QFileInfo(path).isFile();
 }
 
 bool canReadImage(const QString &path)
@@ -45,6 +46,10 @@ QString normalizedImagePath(const QString &imagePath)
 {
     if (imagePath.trimmed().isEmpty()) {
         return QString();
+    }
+
+    if (SshPath::isSshPath(imagePath)) {
+        return SshPath::normalize(imagePath);
     }
 
     return QDir::cleanPath(QFileInfo(imagePath).absoluteFilePath());
@@ -85,7 +90,10 @@ bool copyPathToClipboard(const QString &imagePath)
         return false;
     }
 
-    clipboard->setText(QDir::toNativeSeparators(normalizedPath));
+    const QString text = SshPath::isSshPath(normalizedPath)
+        ? SshPath::remotePath(normalizedPath)
+        : QDir::toNativeSeparators(normalizedPath);
+    clipboard->setText(text);
     return true;
 }
 

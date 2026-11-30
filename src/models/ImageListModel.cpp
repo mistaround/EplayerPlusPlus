@@ -1,7 +1,9 @@
 #include "ImageListModel.h"
 #include "services/ImageLoader.h"
 #include "services/ImageMarkManager.h"
+#include "services/SshService.h"
 #include "utils/FileUtils.h"
+#include "utils/SshTypes.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -125,6 +127,12 @@ QString ImageListModel::folderPath() const
 
 QString ImageListModel::folderName() const
 {
+    if (SshPath::isSshPath(m_folderPath)) {
+        const QString serverName = m_sshBackend
+            ? m_sshBackend->serverDisplayName(SshPath::serverId(m_folderPath))
+            : QString();
+        return SshPath::displayName(m_folderPath, serverName);
+    }
     return QDir(m_folderPath).dirName();
 }
 
@@ -460,6 +468,16 @@ void ImageListModel::setImageLoader(ImageLoader *loader)
     }
 }
 
+void ImageListModel::setSshService(SshService *sshService)
+{
+    setSshBackend(sshService ? sshService->backend() : std::shared_ptr<SshBackend>{});
+}
+
+void ImageListModel::setSshBackend(std::shared_ptr<SshBackend> sshBackend)
+{
+    m_sshBackend = std::move(sshBackend);
+}
+
 void ImageListModel::invalidateThumbnailCache()
 {
     clearThumbnailCache();
@@ -771,6 +789,7 @@ void ImageListModel::startScan(const QString &path)
     }
 
     m_loading = true;
+    m_lastScanError.clear();
     m_nextLoadIndex = 0;
     m_initialPrefetchRemaining = 0;
     ++m_scanGeneration;
@@ -779,36 +798,70 @@ void ImageListModel::startScan(const QString &path)
     emit scanProgressChanged(0, false);
 
     auto cancelToken = m_scanCancelToken;
-    QFuture<ScanEvent> future = QtConcurrent::run([path, cancelToken](QPromise<ScanEvent> &promise) {
+    auto sshBackend = m_sshBackend;
+    QFuture<ScanEvent> future = QtConcurrent::run(
+        [path, cancelToken, sshBackend](QPromise<ScanEvent> &promise) {
         FileUtils::ScanOptions options;
         options.recursive = false;
         options.captureLastModified = false;
         options.batchSize = 64;
         options.initialBatchSize = 24;
 
-        FileUtils::scanForImagesBatched(
-            path,
-            options,
-            [&promise, &cancelToken](const QVector<FileUtils::ScannedImage> &batch,
-                                     bool /*initialBatch*/) {
-                if (batch.isEmpty() || cancelToken->isCancelled()) {
-                    return;
-                }
-                ScanEvent event;
-                event.kind = ScanEvent::Kind::Batch;
-                event.batch = std::make_shared<QVector<FileUtils::ScannedImage>>(batch);
-                promise.addResult(std::move(event));
-            },
-            [&promise, &cancelToken](const FileUtils::ScanProgress &progress) {
-                if (cancelToken->isCancelled()) {
-                    return;
-                }
-                ScanEvent event;
-                event.kind = ScanEvent::Kind::Progress;
-                event.progress = progress;
-                promise.addResult(std::move(event));
-            },
-            cancelToken);
+        auto onBatch = [&promise, &cancelToken](const QVector<FileUtils::ScannedImage> &batch,
+                                                bool /*initialBatch*/) {
+            if (batch.isEmpty() || cancelToken->isCancelled()) {
+                return;
+            }
+            ScanEvent event;
+            event.kind = ScanEvent::Kind::Batch;
+            event.batch = std::make_shared<QVector<FileUtils::ScannedImage>>(batch);
+            promise.addResult(std::move(event));
+        };
+
+        QString scanError;
+        auto onProgress = [&promise, &cancelToken, &scanError](const FileUtils::ScanProgress &progress) {
+            if (cancelToken->isCancelled()) {
+                return;
+            }
+            ScanEvent event;
+            event.kind = ScanEvent::Kind::Progress;
+            event.progress = progress;
+            if (progress.finished && !scanError.isEmpty()) {
+                event.errorMessage = scanError;
+            }
+            promise.addResult(std::move(event));
+        };
+
+        if (SshPath::isSshPath(path)) {
+            if (sshBackend) {
+                sshBackend->scanImagesBatched(
+                    path, options, onBatch,
+                    [&promise, &cancelToken](const FileUtils::ScanProgress &progress) {
+                        if (cancelToken->isCancelled()) {
+                            return;
+                        }
+                        if (!progress.finished) {
+                            ScanEvent event;
+                            event.kind = ScanEvent::Kind::Progress;
+                            event.progress = progress;
+                            promise.addResult(std::move(event));
+                        }
+                    },
+                    cancelToken,
+                    &scanError);
+            } else {
+                scanError = QObject::tr("SSH 服务未初始化");
+            }
+            if (!cancelToken->isCancelled()) {
+                ScanEvent doneEvent;
+                doneEvent.kind = ScanEvent::Kind::Progress;
+                doneEvent.progress = {0, true};
+                doneEvent.errorMessage = scanError;
+                promise.addResult(std::move(doneEvent));
+            }
+        } else {
+            FileUtils::scanForImagesBatched(path, options, onBatch, onProgress, cancelToken);
+        }
     });
 
     auto *watcher = new QFutureWatcher<ScanEvent>(this);
@@ -830,10 +883,18 @@ void ImageListModel::startScan(const QString &path)
             return;
         }
 
-        emit scanProgressChanged(event.progress.discoveredCount,
-                                 event.progress.finished);
+        if (!event.errorMessage.isEmpty()) {
+            m_lastScanError = event.errorMessage;
+        }
+        const int reportedCount = event.progress.finished
+            ? qMax(event.progress.discoveredCount, m_imagePaths.size())
+            : event.progress.discoveredCount;
+        emit scanProgressChanged(reportedCount, event.progress.finished);
         if (event.progress.finished) {
             finalizeScan(generation);
+            if (!m_lastScanError.isEmpty()) {
+                emit scanFailed(m_lastScanError);
+            }
         }
     });
     connect(watcher, &QFutureWatcher<ScanEvent>::finished, this,

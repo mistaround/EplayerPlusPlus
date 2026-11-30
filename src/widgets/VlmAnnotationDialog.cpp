@@ -42,13 +42,15 @@ VlmAnnotationDialog::VlmAnnotationDialog(
     const QList<VlmAnnotationService::ColumnSnapshot> &columns,
     SettingsManager *settingsManager,
     ImageMarkManager *markManager,
-    QWidget *parent)
+    QWidget *parent,
+    SshService *sshService)
     : QDialog(parent)
     , m_columns(columns)
     , m_settingsManager(settingsManager)
     , m_markManager(markManager)
     , m_service(new VlmAnnotationService(this))
 {
+    m_service->setSshService(sshService);
     setupUi();
     populateColumns();
     loadSettings();

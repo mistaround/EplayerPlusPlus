@@ -29,6 +29,7 @@ class CompareSession;
 class ZoomableImageWidget;
 class ImageLoader;
 class ImageMarkManager;
+class SshService;
 
 /**
  * @brief Image comparison panel displaying selected images in a grid.
@@ -64,6 +65,7 @@ public:
     void setSelectedImages(const QList<QPair<QString, QString>> &selectedImages);
     void clear();
     void setImageMarkManager(ImageMarkManager *manager);
+    void setSshService(SshService *sshService);
 
     /**
      * @brief Re-issue load requests for every cell currently displaying an image.
@@ -267,6 +269,7 @@ private:
     CompareSession *m_session = nullptr;
     ImageLoader *m_imageLoader = nullptr;
     ImageMarkManager *m_markManager = nullptr;
+    SshService *m_sshService = nullptr;
     CompareMode m_compareMode = SwapMode;
     QToolBar *m_toolBar = nullptr;
     QAction *m_prevAction = nullptr;

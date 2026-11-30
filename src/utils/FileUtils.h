@@ -18,11 +18,12 @@ namespace FileUtils
 class ScanCancelToken
 {
 public:
-    void cancel() { m_cancelled.store(true, std::memory_order_relaxed); }
-    bool isCancelled() const { return m_cancelled.load(std::memory_order_relaxed); }
+    void cancel() { m_cancelled->store(true, std::memory_order_relaxed); }
+    bool isCancelled() const { return m_cancelled->load(std::memory_order_relaxed); }
+    const std::shared_ptr<std::atomic_bool> &atomicFlag() const { return m_cancelled; }
 
 private:
-    std::atomic<bool> m_cancelled{false};
+    std::shared_ptr<std::atomic_bool> m_cancelled = std::make_shared<std::atomic_bool>(false);
 };
 
 struct ScanProgress {

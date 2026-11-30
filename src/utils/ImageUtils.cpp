@@ -1,17 +1,19 @@
 #include "ImageUtils.h"
 
+#include <QBuffer>
 #include <QColorSpace>
 #include <QImageReader>
 
 namespace ImageUtils
 {
 
-QImage generateThumbnail(const QString &imagePath,
-                         const QSize &thumbnailSize,
-                         Qt::TransformationMode transformMode,
-                         bool ignoreColorProfile)
+namespace
 {
-    QImageReader reader(imagePath);
+QImage generateThumbnailFromReader(QImageReader &reader,
+                                   const QSize &thumbnailSize,
+                                   Qt::TransformationMode transformMode,
+                                   bool ignoreColorProfile)
+{
     reader.setAutoTransform(true);
 
     // Use scaled reading for efficiency — avoids loading the full image into memory.
@@ -19,7 +21,7 @@ QImage generateThumbnail(const QString &imagePath,
     // native size, not be blurrily enlarged into a bigger buffer. boundedTo caps
     // the fitted size at the source; KeepAspectRatio scales both dimensions by one
     // factor, so the clamp is uniform and preserves aspect ratio.
-    QSize originalSize = reader.size();
+    const QSize originalSize = reader.size();
     if (originalSize.isValid()) {
         const QSize scaled = originalSize.scaled(thumbnailSize, Qt::KeepAspectRatio)
                                  .boundedTo(originalSize);
@@ -43,6 +45,16 @@ QImage generateThumbnail(const QString &imagePath,
     }
     return image;
 }
+} // namespace
+
+QImage generateThumbnail(const QString &imagePath,
+                         const QSize &thumbnailSize,
+                         Qt::TransformationMode transformMode,
+                         bool ignoreColorProfile)
+{
+    QImageReader reader(imagePath);
+    return generateThumbnailFromReader(reader, thumbnailSize, transformMode, ignoreColorProfile);
+}
 
 QImage generateThumbnail(const QImage &image,
                          const QSize &thumbnailSize,
@@ -61,6 +73,35 @@ QImage generateThumbnail(const QImage &image,
         stripColorProfile(scaled);
     }
     return scaled;
+}
+
+QImage generateThumbnailFromData(const QByteArray &imageData,
+                                 const QSize &thumbnailSize,
+                                 Qt::TransformationMode transformMode,
+                                 bool ignoreColorProfile)
+{
+    if (imageData.isEmpty() || !thumbnailSize.isValid()) {
+        return QImage();
+    }
+    QByteArray copy = imageData;
+    QBuffer buffer(&copy);
+    if (!buffer.open(QIODevice::ReadOnly)) {
+        return QImage();
+    }
+    QImageReader reader(&buffer);
+    return generateThumbnailFromReader(reader, thumbnailSize, transformMode, ignoreColorProfile);
+}
+
+QImage decodeImageFromData(const QByteArray &imageData, bool ignoreColorProfile)
+{
+    if (imageData.isEmpty()) {
+        return QImage();
+    }
+    QImage image = QImage::fromData(imageData);
+    if (ignoreColorProfile) {
+        stripColorProfile(image);
+    }
+    return image;
 }
 
 void stripColorProfile(QImage &image)

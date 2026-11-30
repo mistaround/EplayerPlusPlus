@@ -9,7 +9,9 @@
 #include "services/ImageLoader.h"
 #include "services/ImageMarkManager.h"
 #include "services/CategoryExporter.h"
+#include "services/SshService.h"
 #include "models/CompareSession.h"
+#include "utils/SshTypes.h"
 
 #include <QSplitter>
 #include <QMenuBar>
@@ -25,8 +27,11 @@
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QIcon>
+#include <QInputDialog>
 #include <QKeySequence>
 #include <QLabel>
+#include <QLineEdit>
+#include <QMetaObject>
 #include <QPushButton>
 #include <QResizeEvent>
 #include <QSaveFile>
@@ -35,6 +40,7 @@
 #include <QSizePolicy>
 #include <QSlider>
 #include <QStatusBar>
+#include <QThread>
 #include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -149,6 +155,41 @@ MainWindow::MainWindow(QWidget *parent)
     m_compareSession = new CompareSession(this);
     m_imageLoader = new ImageLoader(this);
     m_imageMarkManager = new ImageMarkManager(this);
+    m_sshService = new SshService(m_settingsManager, this);
+
+    m_imageLoader->setSshService(m_sshService);
+    QPointer<MainWindow> guard(this);
+    m_sshService->setPasswordPromptHandler(
+        [guard](const SshServerConfig &config, QString *passwordOut) {
+            if (!guard) {
+                return false;
+            }
+            bool accepted = false;
+            QString entered;
+            auto askOnGuiThread = [guard, config, &accepted, &entered]() {
+                if (!guard) {
+                    return;
+                }
+                entered = QInputDialog::getText(
+                    guard,
+                    MainWindow::tr("输入 SSH 密码"),
+                    MainWindow::tr("请输入服务器“%1”（%2）的密码：")
+                        .arg(config.effectiveDisplayName(), config.targetSummary()),
+                    QLineEdit::Password,
+                    QString(),
+                    &accepted);
+            };
+            if (QThread::currentThread() == guard->thread()) {
+                askOnGuiThread();
+            } else {
+                QMetaObject::invokeMethod(guard.data(), askOnGuiThread,
+                                          Qt::BlockingQueuedConnection);
+            }
+            if (accepted && passwordOut) {
+                *passwordOut = entered;
+            }
+            return accepted;
+        });
 
     // Push persisted color-profile policy into the loader before any decode
     // is requested, so the first thumbnail batch already uses the right key.
@@ -182,16 +223,18 @@ void MainWindow::setupUi()
     m_mainSplitter->setObjectName(QStringLiteral("contentSplitter"));
 
     // Left panel — Folder management
-    m_folderPanel = new FolderPanel(m_settingsManager, m_mainSplitter);
+    m_folderPanel = new FolderPanel(m_settingsManager, m_mainSplitter, m_sshService);
     m_folderPanel->setMinimumWidth(280);
 
     // Center panel — Image browsing
     m_browsePanel = new BrowsePanel(m_compareSession, m_imageLoader, m_mainSplitter);
     m_browsePanel->setImageMarkManager(m_imageMarkManager);
+    m_browsePanel->setSshService(m_sshService);
 
     // Right panel — Image comparison
     m_comparePanel = new ComparePanel(m_compareSession, m_settingsManager, m_imageLoader, m_mainSplitter);
     m_comparePanel->setImageMarkManager(m_imageMarkManager);
+    m_comparePanel->setSshService(m_sshService);
     m_comparePanel->setControlsVisible(false);
     m_comparePanel->setMinimumWidth(650);
 
@@ -346,6 +389,9 @@ QWidget *MainWindow::createCommandBar()
     addButton(addCommandAction(FluentStyle::icon(FluentStyle::Icon::FolderAdd),
                                tr("添加"), tr("添加文件夹"),
                                m_folderPanel, SLOT(addFolderViaDialog())));
+    addButton(addCommandAction(FluentStyle::icon(FluentStyle::Icon::ServerAdd),
+                               tr("添加 SSH"), tr("添加 SSH 服务器（手动输入或从 SSH Config 导入）"),
+                               m_folderPanel, SLOT(addSshServerViaDialog())));
     addButton(addCommandAction(FluentStyle::icon(FluentStyle::Icon::Refresh),
                                tr("刷新"), tr("刷新文件夹"),
                                m_folderPanel, SLOT(refreshFolders())));
@@ -756,8 +802,18 @@ void MainWindow::exportCategoriesForFolder(const QString &folderPath)
         return;
     }
 
-    const QString defaultName = QFileInfo(folderPath).fileName() + tr("_分类") + QStringLiteral(".csv");
-    const QString defaultPath = QDir(folderPath).filePath(defaultName);
+    const bool isSsh = SshPath::isSshPath(folderPath);
+    QString baseName = isSsh
+        ? SshPath::fileName(folderPath)
+        : QFileInfo(folderPath).fileName();
+    if (baseName.isEmpty() || baseName == QStringLiteral("/") || baseName == QStringLiteral("~")) {
+        baseName = isSsh && m_sshService
+            ? m_sshService->serverDisplayName(SshPath::serverId(folderPath))
+            : QStringLiteral("remote");
+    }
+    const QString defaultName = baseName + tr("_分类") + QStringLiteral(".csv");
+    const QString defaultDir = isSsh ? QDir::homePath() : folderPath;
+    const QString defaultPath = QDir(defaultDir).filePath(defaultName);
     const QString filePath = QFileDialog::getSaveFileName(
         this, tr("导出分类"), defaultPath,
         tr("CSV (*.csv);;文本 (*.txt);;JSON (*.json)"));
@@ -801,7 +857,8 @@ void MainWindow::showVlmAnnotationDialog()
     }
 
     const auto snapshots = m_browsePanel->currentColumnSnapshots();
-    m_vlmAnnotationDialog = new VlmAnnotationDialog(snapshots, m_settingsManager, m_imageMarkManager, this);
+    m_vlmAnnotationDialog = new VlmAnnotationDialog(
+        snapshots, m_settingsManager, m_imageMarkManager, this, m_sshService);
     m_vlmAnnotationDialog->setAttribute(Qt::WA_DeleteOnClose);
     connect(m_vlmAnnotationDialog, &QObject::destroyed, this, [this]() {
         m_vlmAnnotationDialog = nullptr;

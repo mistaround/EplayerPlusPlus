@@ -1,15 +1,17 @@
 #include "ImageInformation.h"
 
+#include <QBuffer>
 #include <QCoreApplication>
 #include <QFile>
 #include <QHash>
+#include <QIODevice>
 #include <QtEndian>
 
 namespace
 {
 constexpr int maxExifBytes = 1024 * 1024;
 
-QByteArray readExif(QFile &file)
+QByteArray readExif(QIODevice &file)
 {
     const QByteArray signature = file.read(12);
     if (signature.startsWith("II\x2a") || signature.startsWith(QByteArray("MM\0\x2a", 4))) {
@@ -198,15 +200,10 @@ private:
 };
 } // namespace
 
-ImageInformation readImageInformation(const QString &path, const QImage &image)
+namespace
 {
-    ImageInformation result;
-    QFile file(path);
-    if (file.open(QIODevice::ReadOnly)) {
-        const QByteArray exif = readExif(file);
-        result.exifLines = ExifReader(exif).lines();
-    }
-
+void fillHistogram(ImageInformation &result, const QImage &image)
+{
     const QImage rgba = image.convertToFormat(QImage::Format_ARGB32);
     for (int y = 0; y < rgba.height(); ++y) {
         const auto *row = reinterpret_cast<const QRgb *>(rgba.constScanLine(y));
@@ -219,5 +216,34 @@ ImageInformation readImageInformation(const QString &path, const QImage &image)
             }
         }
     }
+}
+} // namespace
+
+ImageInformation readImageInformation(const QString &path, const QImage &image)
+{
+    ImageInformation result;
+    QFile file(path);
+    if (file.open(QIODevice::ReadOnly)) {
+        const QByteArray exif = readExif(file);
+        result.exifLines = ExifReader(exif).lines();
+    }
+
+    fillHistogram(result, image);
+    return result;
+}
+
+ImageInformation readImageInformationFromData(const QByteArray &rawBytes, const QImage &image)
+{
+    ImageInformation result;
+    if (!rawBytes.isEmpty()) {
+        QByteArray copy = rawBytes;
+        QBuffer buffer(&copy);
+        if (buffer.open(QIODevice::ReadOnly)) {
+            const QByteArray exif = readExif(buffer);
+            result.exifLines = ExifReader(exif).lines();
+        }
+    }
+
+    fillHistogram(result, image);
     return result;
 }

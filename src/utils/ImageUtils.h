@@ -1,6 +1,7 @@
 #ifndef IMAGEUTILS_H
 #define IMAGEUTILS_H
 
+#include <QByteArray>
 #include <QImage>
 #include <QPixmap>
 #include <QString>
@@ -38,6 +39,20 @@ QImage generateThumbnail(const QImage &image,
                          const QSize &thumbnailSize = QSize(200, 200),
                          Qt::TransformationMode transformMode = Qt::SmoothTransformation,
                          bool ignoreColorProfile = false);
+
+/**
+ * @brief Generate a thumbnail directly from encoded image bytes in memory.
+ */
+QImage generateThumbnailFromData(const QByteArray &imageData,
+                                 const QSize &thumbnailSize = QSize(200, 200),
+                                 Qt::TransformationMode transformMode = Qt::SmoothTransformation,
+                                 bool ignoreColorProfile = false);
+
+/**
+ * @brief Decode a full-resolution QImage from encoded image bytes in memory.
+ */
+QImage decodeImageFromData(const QByteArray &imageData,
+                           bool ignoreColorProfile = false);
 
 /**
  * @brief Strip the embedded color-profile tag from an image in place.

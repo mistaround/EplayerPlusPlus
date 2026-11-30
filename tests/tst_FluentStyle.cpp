@@ -59,7 +59,9 @@ void tst_FluentStyle::testVectorIconsRenderCrisplyAcrossModes()
         FluentStyle::Icon::Settings,
         FluentStyle::Icon::Sparkle,
         FluentStyle::Icon::Edit,
-        FluentStyle::Icon::More
+        FluentStyle::Icon::More,
+        FluentStyle::Icon::Server,
+        FluentStyle::Icon::ServerAdd
     };
 
     auto hasOpaquePixel = [](const QImage &img) {

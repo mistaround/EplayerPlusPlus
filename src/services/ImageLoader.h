@@ -110,6 +110,8 @@ public:
      * rejected; callers should then re-request their visible/current paths.
      */
     void setIgnoreColorProfile(bool enabled);
+    void setSshService(class SshService *sshService);
+    void setSshBackend(std::shared_ptr<class SshBackend> sshBackend);
     QHash<QString, qint64> thumbnailMetrics() const;
 
 signals:
@@ -250,6 +252,7 @@ private:
     qint64 m_metricDiskHits = 0;
     qint64 m_metricDecodes = 0;
     qint64 m_metricCancelled = 0;
+    std::shared_ptr<class SshBackend> m_sshBackend;
 
     static QString memoryCacheKey(const QString &imagePath,
                                   const QSize &thumbnailSize,

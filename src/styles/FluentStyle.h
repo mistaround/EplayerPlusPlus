@@ -122,7 +122,9 @@ enum class Icon
     Settings,
     Sparkle,
     Edit,
-    More
+    More,
+    Server,
+    ServerAdd
 };
 
 /**

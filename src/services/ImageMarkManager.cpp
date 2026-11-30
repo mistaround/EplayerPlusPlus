@@ -1,4 +1,5 @@
 #include "ImageMarkManager.h"
+#include "utils/SshTypes.h"
 
 #include <QCryptographicHash>
 #include <QDeadlineTimer>
@@ -390,6 +391,10 @@ QString ImageMarkManager::normalizeImagePath(const QString &imagePath)
 
 QString ImageMarkManager::normalizePath(const QString &path)
 {
+    if (SshPath::isSshPath(path)) {
+        return SshPath::normalize(path);
+    }
+
     const QString normalizedSeparators = QDir::fromNativeSeparators(path.trimmed());
     if (normalizedSeparators.isEmpty()) {
         return QString();
@@ -424,6 +429,10 @@ QString ImageMarkManager::imageKeyFromNormalizedPath(const QString &normalizedFo
 {
     if (normalizedFolder.isEmpty() || normalizedImage.isEmpty()) {
         return QString();
+    }
+
+    if (SshPath::isSshPath(normalizedFolder)) {
+        return SshPath::relativePath(normalizedFolder, normalizedImage);
     }
 
     const QDir folderDir(normalizedFolder);
@@ -494,8 +503,11 @@ bool ImageMarkManager::loadFolder(const QString &folderPath)
     slot.loading = false;
     slot.pendingLoadParts = 0;
     FolderMarks remoteData;
-    loadSnapshotFile(markFilePath(normalizedFolder), remoteData);
-    loadJournalFile(markJournalPath(normalizedFolder), remoteData);
+    const bool isSshFolder = SshPath::isSshPath(normalizedFolder);
+    if (!isSshFolder) {
+        loadSnapshotFile(markFilePath(normalizedFolder), remoteData);
+        loadJournalFile(markJournalPath(normalizedFolder), remoteData);
+    }
     FolderMarks localData;
     loadSnapshotFile(localSnapshotPath(normalizedFolder, false), localData);
     loadJournalFile(localMarkJournalPath(normalizedFolder, false), localData);
@@ -560,6 +572,7 @@ void ImageMarkManager::loadFolderAsync(const QString &folderPath)
         return;
     }
 
+    const bool isSshFolder = SshPath::isSshPath(normalizedFolder);
     quint64 generation = 0;
     {
         QMutexLocker locker(&m_mutex);
@@ -568,7 +581,7 @@ void ImageMarkManager::loadFolderAsync(const QString &folderPath)
             return;
         }
         slot.loading = true;
-        slot.pendingLoadParts = 2;
+        slot.pendingLoadParts = isSshFolder ? 1 : 2;
         generation = ++slot.loadGeneration;
     }
 
@@ -577,8 +590,8 @@ void ImageMarkManager::loadFolderAsync(const QString &folderPath)
     // the workers that load them.
     const QString localSnapshot = localSnapshotPath(normalizedFolder, false);
     const QString localJournal = localMarkJournalPath(normalizedFolder, false);
-    const QString remoteSnapshot = markFilePath(normalizedFolder);
-    const QString remoteJournal = markJournalPath(normalizedFolder);
+    const QString remoteSnapshot = isSshFolder ? QString() : markFilePath(normalizedFolder);
+    const QString remoteJournal = isSshFolder ? QString() : markJournalPath(normalizedFolder);
 
     auto startPart = [this, normalizedFolder, generation](
                          QThreadPool *pool,
@@ -668,7 +681,9 @@ void ImageMarkManager::loadFolderAsync(const QString &folderPath)
     };
 
     startPart(markReadPool(), localSnapshot, localJournal, true);
-    startPart(remoteMarkReadPool(), remoteSnapshot, remoteJournal, false);
+    if (!isSshFolder) {
+        startPart(remoteMarkReadPool(), remoteSnapshot, remoteJournal, false);
+    }
 }
 
 bool ImageMarkManager::loadSnapshotFile(const QString &snapshotPath,
@@ -1032,7 +1047,10 @@ bool ImageMarkManager::setMarkForImageKeyWithMetadata(const QString &folderPath,
     if (shouldCompact) {
         scheduleCompaction(normalizedFolder);
     }
-    emit markChanged(normalizedFolder, QDir(normalizedFolder).filePath(key), category);
+    const QString emittedImagePath = SshPath::isSshPath(normalizedFolder)
+        ? SshPath::join(normalizedFolder, key)
+        : QDir(normalizedFolder).filePath(key);
+    emit markChanged(normalizedFolder, emittedImagePath, category);
     return true;
 }
 
@@ -1147,7 +1165,7 @@ void ImageMarkManager::scheduleJournalWrite(const QString &normalizedFolderPath,
     localTask.journalLine = line;
     m_worker->enqueue(std::move(localTask));
 
-    if (m_remoteWorker) {
+    if (m_remoteWorker && !SshPath::isSshPath(normalizedFolderPath)) {
         WriteTask remoteTask;
         remoteTask.kind = TaskKind::AppendJournal;
         remoteTask.primaryPath = markJournalPath(normalizedFolderPath);
@@ -1183,7 +1201,7 @@ void ImageMarkManager::scheduleCompaction(const QString &normalizedFolderPath)
     localTask.journalPathToTruncate = localMarkJournalPath(normalizedFolderPath, false);
     m_worker->enqueue(std::move(localTask));
 
-    if (m_remoteWorker) {
+    if (m_remoteWorker && !SshPath::isSshPath(normalizedFolderPath)) {
         WriteTask remoteTask;
         remoteTask.kind = TaskKind::CompactSnapshot;
         remoteTask.snapshot = std::move(snapshot);

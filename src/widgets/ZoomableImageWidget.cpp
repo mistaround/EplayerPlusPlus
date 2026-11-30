@@ -1,4 +1,6 @@
 #include "ZoomableImageWidget.h"
+#include "services/SshService.h"
+#include "utils/SshTypes.h"
 
 #include <QPainter>
 #include <algorithm>
@@ -265,6 +267,11 @@ void ZoomableImageWidget::setImageInformationSource(const QString &path, const Q
     update();
 }
 
+void ZoomableImageWidget::setSshBackend(std::shared_ptr<SshBackend> sshBackend)
+{
+    m_sshBackend = std::move(sshBackend);
+}
+
 void ZoomableImageWidget::requestImageInformation()
 {
     if (!m_informationVisible || m_informationWatcher ||
@@ -274,6 +281,7 @@ void ZoomableImageWidget::requestImageInformation()
 
     const QString path = m_informationPath;
     const QImage image = m_informationSource;
+    auto sshBackend = m_sshBackend;
     auto *watcher = new QFutureWatcher<ImageInformation>(this);
     m_informationWatcher = watcher;
     connect(watcher, &QFutureWatcher<ImageInformation>::finished, this, [this, watcher, path, image] {
@@ -285,7 +293,16 @@ void ZoomableImageWidget::requestImageInformation()
         watcher->deleteLater();
         requestImageInformation();
     });
-    watcher->setFuture(QtConcurrent::run([path, image] { return readImageInformation(path, image); }));
+    watcher->setFuture(QtConcurrent::run([path, image, sshBackend] {
+        if (SshPath::isSshPath(path)) {
+            QByteArray headerBytes;
+            if (sshBackend) {
+                sshBackend->readFileBytes(path, &headerBytes, 1024ULL * 1024ULL);
+            }
+            return readImageInformationFromData(headerBytes, image);
+        }
+        return readImageInformation(path, image);
+    }));
 }
 
 void ZoomableImageWidget::paintEvent(QPaintEvent * /*event*/)
