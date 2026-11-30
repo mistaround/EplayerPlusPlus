@@ -447,7 +447,7 @@ QWidget *MainWindow::createCommandBar()
     m_copyComparisonImageAction->setShortcut(QKeySequence(Qt::ALT | Qt::Key_C));
     addAction(m_copyComparisonImageAction);
     m_copyComparisonImageAction->setToolTip(
-        tr("生成对比拼接图并复制到剪贴板（Alt+C）"));
+        tr("复制对比拼接图，包含开启的放大镜（Alt+C）"));
     connect(m_copyComparisonImageAction, &QAction::triggered,
             this, &MainWindow::copyComparisonImage);
     QToolButton *copyButton = addButton(m_copyComparisonImageAction,

@@ -317,43 +317,95 @@ void ZoomableImageWidget::paintEvent(QPaintEvent * /*event*/)
         paintImageInformation(painter, visibleTarget);
     }
     if (m_magnifierEnabled && m_magnifierAnchor) {
-        paintMagnifier(painter, visibleTarget, sourceRect);
+        paintMagnifier(painter, m_image, magnifierGeometry(*m_magnifierAnchor, visibleTarget, sourceRect));
     }
 }
 
-void ZoomableImageWidget::paintMagnifier(QPainter &painter, const QRectF &visibleTarget,
-                                        const QRectF &sourceRect)
+ZoomableImageWidget::MagnifierGeometry ZoomableImageWidget::magnifierGeometry(
+    const QPointF &anchor, const QRectF &visibleTarget, const QRectF &sourceRect) const
 {
     constexpr qreal gap = 14;
     const qreal side = qMin(m_magnifierSize, qreal(qMin(width(), height()) - 4));
     if (side <= 0) {
-        return;
+        return {};
     }
 
-    const QPointF imagePoint(m_magnifierAnchor->x() * m_image.width(),
-                             m_magnifierAnchor->y() * m_image.height());
+    const QPointF imagePoint(anchor.x() * m_image.width(), anchor.y() * m_image.height());
     const qreal scale = effectiveScale();
     const QPointF position = visibleTarget.topLeft() + (imagePoint - sourceRect.topLeft()) * scale;
     const QPointF cursor(qBound(visibleTarget.left(), position.x(), visibleTarget.right()),
                          qBound(visibleTarget.top(), position.y(), visibleTarget.bottom()));
-    const qreal lensScale = scale * m_magnification;
-    const qreal sampleSide = side / lensScale;
+    const qreal sampleSide = side / (scale * m_magnification);
     const QRectF sample(imagePoint - QPointF(sampleSide / 2, sampleSide / 2),
                         QSizeF(sampleSide, sampleSide));
 
     const qreal x = cursor.x() + gap + side <= width() ? cursor.x() + gap : cursor.x() - gap - side;
     const qreal y = cursor.y() + gap + side <= height() ? cursor.y() + gap : cursor.y() - gap - side;
-    const QRectF lens(qBound(2.0, x, width() - side - 2),
-                      qBound(2.0, y, height() - side - 2), side, side);
-    const QRectF clipped = sample.intersected(QRectF(m_image.rect()));
-    const QRectF target(lens.topLeft() + (clipped.topLeft() - sample.topLeft()) * lensScale,
-                        clipped.size() * lensScale);
+    const QRectF frame(qBound(2.0, x, width() - side - 2),
+                       qBound(2.0, y, height() - side - 2), side, side);
+    return {frame, sample};
+}
 
-    painter.fillRect(lens, palette().alternateBase());
-    painter.setRenderHint(QPainter::SmoothPixmapTransform, false);
-    painter.drawImage(target, m_image, clipped);
+void ZoomableImageWidget::paintMagnifier(QPainter &painter, const QImage &image,
+                                        const MagnifierGeometry &geometry) const
+{
+    const auto &[frame, sample] = geometry;
+    if (frame.isEmpty() || sample.isEmpty()) {
+        return;
+    }
+
+    const QRectF clipped = sample.intersected(QRectF(image.rect()));
+    painter.save();
+    painter.fillRect(frame, palette().alternateBase());
+    if (!clipped.isEmpty()) {
+        const qreal sx = frame.width() / sample.width();
+        const qreal sy = frame.height() / sample.height();
+        const QRectF target(frame.x() + (clipped.x() - sample.x()) * sx,
+                            frame.y() + (clipped.y() - sample.y()) * sy,
+                            clipped.width() * sx, clipped.height() * sy);
+        painter.setRenderHint(QPainter::SmoothPixmapTransform, false);
+        painter.drawImage(target, image, clipped);
+    }
     painter.setPen(QPen(palette().color(QPalette::WindowText), 2));
-    painter.drawRect(lens);
+    painter.drawRect(frame);
+    painter.restore();
+}
+
+QImage ZoomableImageWidget::renderMagnifier(const QImage &image, const QPointF &anchor,
+                                          QRectF &relativeFrame) const
+{
+    QRectF visibleTarget;
+    QRectF sourceRect;
+    if (!m_magnifierEnabled || image.isNull() || !computePaintRects(visibleTarget, sourceRect)) {
+        return {};
+    }
+
+    auto geometry = magnifierGeometry(anchor, visibleTarget, sourceRect);
+    if (geometry.frame.isEmpty()) {
+        return {};
+    }
+
+    const QRectF outline = geometry.frame.adjusted(-1, -1, 1, 1);
+    relativeFrame = QRectF((outline.x() - visibleTarget.x()) / visibleTarget.width(),
+                           (outline.y() - visibleTarget.y()) / visibleTarget.height(),
+                           outline.width() / visibleTarget.width(),
+                           outline.height() / visibleTarget.height());
+
+    // Scale the sample rect to the export image if the widget shows a preview
+    // at a different resolution or a temporary image from another cell.
+    const qreal sx = qreal(image.width()) / m_image.width();
+    const qreal sy = qreal(image.height()) / m_image.height();
+    const QRectF sample = geometry.sample;
+    geometry.sample = QRectF(sample.x() * sx, sample.y() * sy,
+                             sample.width() * sx, sample.height() * sy);
+    geometry.frame.moveTo(1, 1);
+    const int side = qCeil(outline.width());
+    QImage result(side, side, QImage::Format_ARGB32_Premultiplied);
+    result.fill(Qt::transparent);
+    QPainter painter(&result);
+    paintMagnifier(painter, image, geometry);
+    painter.end();
+    return result;
 }
 
 void ZoomableImageWidget::paintImageInformation(QPainter &painter, const QRectF &visibleTarget) const
@@ -518,12 +570,17 @@ void ZoomableImageWidget::wheelEvent(QWheelEvent *event)
 
     const double steps = event->angleDelta().y() / 120.0;
     const auto modifiers = event->modifiers();
-    if (m_magnifierEnabled && (modifiers == Qt::AltModifier || modifiers == Qt::ControlModifier)) {
+    const bool adjustMagnification = modifiers.testFlag(Qt::AltModifier);
+    const bool adjustSize = modifiers.testFlag(Qt::ControlModifier) && !adjustMagnification;
+    if (m_magnifierEnabled && (adjustMagnification || adjustSize)) {
         updateMagnifierHover(event->position());
         if (m_magnifierHovering) {
-            const double factor = qPow(1.2, qBound(-32.0, steps, 32.0));
-            setMagnifierParameters(modifiers == Qt::AltModifier ? m_magnification * factor : m_magnification,
-                                   modifiers == Qt::ControlModifier ? m_magnifierSize * factor : m_magnifierSize);
+            // Qt's Windows backend reports Alt+vertical-wheel on the horizontal axis.
+            const double lensSteps = adjustMagnification && !event->angleDelta().y()
+                ? event->angleDelta().x() / 120.0 : steps;
+            const double factor = qPow(1.2, qBound(-32.0, lensSteps, 32.0));
+            setMagnifierParameters(adjustMagnification ? m_magnification * factor : m_magnification,
+                                   adjustSize ? m_magnifierSize * factor : m_magnifierSize);
             emit magnifierParametersChanged(m_magnification, m_magnifierSize);
             event->accept();
             return;

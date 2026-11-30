@@ -17,6 +17,8 @@ struct CellItem {
     QString fileName;            ///< Image file name (empty if no image selected)
     QImage image;                ///< Image to render (may be null if cell has no image)
     QRectF visibleSourceRect;    ///< Optional sub-rect in image pixel coords (empty/invalid = full image)
+    QImage magnifierImage;
+    QRectF magnifierFrame;       ///< Lens placement and size relative to the visible image
     QString placeholderText;     ///< Placeholder text when image is null (defaults to "未选择图片")
 };
 

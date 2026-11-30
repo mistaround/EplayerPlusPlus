@@ -502,8 +502,7 @@ void ComparePanel::setMagnifierEnabled(bool enabled)
 {
     m_magnifierEnabled = enabled;
     if (!enabled) {
-        m_magnifierSource = nullptr;
-        m_magnifierAnchor.reset();
+        clearMagnifierAnchor();
     }
     for (const auto &cell : m_cells) {
         cell.imageWidget->setMagnifierEnabled(enabled);
@@ -512,10 +511,23 @@ void ComparePanel::setMagnifierEnabled(bool enabled)
 
 void ComparePanel::setMagnifierAnchor(std::optional<QPointF> anchor)
 {
+    if (anchor) {
+        m_lastMagnifierAnchor = anchor;
+    }
+    if (m_magnifierAnchor == anchor) {
+        return;
+    }
     m_magnifierAnchor = anchor;
     for (const auto &cell : m_cells) {
         cell.imageWidget->setMagnifierAnchor(anchor);
     }
+}
+
+void ComparePanel::clearMagnifierAnchor()
+{
+    m_magnifierSource = nullptr;
+    m_lastMagnifierAnchor.reset();
+    setMagnifierAnchor(std::nullopt);
 }
 
 void ComparePanel::setImageInformationVisible(bool visible)
@@ -558,6 +570,11 @@ QImage ComparePanel::buildComparisonImage() const
         }
 
         if (!item.image.isNull() && cell.imageWidget && !displayedImage.isNull()) {
+            // Preserve the last inspected area when the mouse moves to the copy button.
+            if (m_lastMagnifierAnchor) {
+                item.magnifierImage = cell.imageWidget->renderMagnifier(
+                    item.image, *m_lastMagnifierAnchor, item.magnifierFrame);
+            }
             const QRectF widgetVisibleRect = cell.imageWidget->visibleImageRect();
             if (widgetVisibleRect.isValid() && !widgetVisibleRect.isEmpty()) {
                 if (displayedImage.size() == item.image.size()) {
@@ -939,10 +956,7 @@ void ComparePanel::onFolderRemoved(const QString &folderPath, int index)
         return;
     }
 
-    if (m_cells[removeIndex].imageWidget == m_magnifierSource) {
-        m_magnifierSource = nullptr;
-        setMagnifierAnchor(std::nullopt);
-    }
+    clearMagnifierAnchor();
     cancelToleranceWatcher(m_cells[removeIndex]);
     cancelResizeWatcher(m_cells[removeIndex]);
     if (m_cells[removeIndex].container) {
@@ -1095,6 +1109,7 @@ void ComparePanel::setSelectedImages(const QList<QPair<QString, QString>> &selec
 
         const QString newImagePath = it->takeFirst();
         if (newImagePath != m_cells[i].imagePath) {
+            clearMagnifierAnchor();
             m_cells[i].imagePath = newImagePath;
             m_cells[i].showingToleranceMap = false;
             m_cells[i].toleranceSourceIndex = -1;
@@ -1449,8 +1464,7 @@ ComparePanel::ImageCell ComparePanel::createCell(const QString &folderPath)
 
 void ComparePanel::clearCells()
 {
-    m_magnifierSource = nullptr;
-    m_magnifierAnchor.reset();
+    clearMagnifierAnchor();
     m_keyboardComparePreviewIndex = -1;
     m_keyboardCompareKey = 0;
 
@@ -2037,6 +2051,7 @@ void ComparePanel::clearImage(int cellIndex)
     cancelToleranceJobsDependingOn(cellIndex);
     cancelResizeWatcher(cell);
     invalidateResizedCompareImage(cell);
+    clearMagnifierAnchor();
     cell.imagePath.clear();
     cell.originalImage = QImage();
     cell.previewImage = QImage();
@@ -2659,7 +2674,7 @@ void ComparePanel::updateImageNameOverlay(int cellIndex)
     cell.nameOverlayLabel->setToolTip(
         QStringLiteral("%1\n%2").arg(displayName, cell.folderPath));
     cell.nameOverlayLabel->setVisible(
-        !m_imageOnly && m_imageNameOverlayEnabled && !cell.imagePath.isEmpty());
+        m_imageNameOverlayEnabled && !cell.imagePath.isEmpty());
     positionImageNameOverlay(cellIndex);
 }
 

@@ -1770,6 +1770,8 @@ void tst_ComparePanel::magnifierSynchronizesAcrossImages()
     QVERIFY(title->text().contains(QStringLiteral("left.png  ·  32 × 32")));
     QCoreApplication::processEvents();
     const QImage original = right->grab().toImage();
+    const QImage plainCopy = panel.buildComparisonImage();
+    QVERIFY(!plainCopy.isNull());
 
     panel.setMagnifierEnabled(true);
     const QPointF anchor = left->rect().center();
@@ -1780,27 +1782,41 @@ void tst_ComparePanel::magnifierSynchronizesAcrossImages()
     QVERIFY(magnified != original);
 
     QSignalSpy adjustments(left, &ZoomableImageWidget::magnifierParametersChanged);
-    const auto scroll = [&](Qt::KeyboardModifier modifier, int delta) {
-        QWheelEvent event(anchor, global, {}, QPoint(0, delta), Qt::NoButton, modifier,
+    const auto scroll = [&](Qt::KeyboardModifier modifier, QPoint delta) {
+        QWheelEvent event(anchor, global, {}, delta, Qt::NoButton, modifier,
                           Qt::NoScrollPhase, false);
         QApplication::sendEvent(left, &event);
         QVERIFY(event.isAccepted());
     };
-    scroll(Qt::AltModifier, 4000);
+    // Qt on Windows reports Alt+wheel as a horizontal angle delta.
+    scroll(Qt::AltModifier, QPoint(4000, 0));
     QCOMPARE(adjustments.last().at(0).toDouble(), 16.0);
-    scroll(Qt::AltModifier, -4000);
+    scroll(Qt::AltModifier, QPoint(0, -4000));
     QCOMPARE(adjustments.last().at(0).toDouble(), 1.5);
-    scroll(Qt::ControlModifier, 4000);
+    scroll(Qt::ControlModifier, QPoint(0, 4000));
     QCOMPARE(adjustments.last().at(1).toDouble(), 400.0);
     QVERIFY(right->grab().toImage() != magnified);
-    scroll(Qt::ControlModifier, -4000);
+    scroll(Qt::ControlModifier, QPoint(0, -4000));
     QCOMPARE(adjustments.last().at(1).toDouble(), 64.0);
     QCOMPARE(left->zoomLevel(), 1.0);
     QCOMPARE(right->zoomLevel(), 1.0);
 
+    const QImage withMagnifier = panel.buildComparisonImage();
+    QCOMPARE(withMagnifier.size(), plainCopy.size());
+    const int halfWidth = plainCopy.width() / 2;
+    const int imageTop = plainCopy.height() / 2;
+    for (int x : {0, halfWidth}) {
+        const QRect imageRegion(x, imageTop, halfWidth, plainCopy.height() - imageTop);
+        QVERIFY(withMagnifier.copy(imageRegion) != plainCopy.copy(imageRegion));
+    }
+
     QEvent leave(QEvent::Leave);
     QApplication::sendEvent(left, &leave);
     QCOMPARE(right->grab().toImage(), original);
+    QVERIFY(panel.copyComparisonImageToClipboard());
+    QCOMPARE(QGuiApplication::clipboard()->image(), withMagnifier);
+    panel.setMagnifierEnabled(false);
+    QCOMPARE(panel.buildComparisonImage(), plainCopy);
 
     panel.setImageInformationVisible(true);
     QTRY_VERIFY(right->grab().toImage() != original);
