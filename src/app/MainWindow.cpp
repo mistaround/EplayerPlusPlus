@@ -390,8 +390,9 @@ QWidget *MainWindow::createCommandBar()
                                tr("添加"), tr("添加文件夹"),
                                m_folderPanel, SLOT(addFolderViaDialog())));
     addButton(addCommandAction(FluentStyle::icon(FluentStyle::Icon::ServerAdd),
-                               tr("添加 SSH"), tr("添加 SSH 服务器（手动输入或从 SSH Config 导入）"),
-                               m_folderPanel, SLOT(addSshServerViaDialog())));
+                               tr("SSH"), tr("添加 SSH 服务器（手动输入或从 SSH Config 导入）"),
+                               m_folderPanel, SLOT(addSshServerViaDialog())),
+              /*collapsible=*/true);
     addButton(addCommandAction(FluentStyle::icon(FluentStyle::Icon::Refresh),
                                tr("刷新"), tr("刷新文件夹"),
                                m_folderPanel, SLOT(refreshFolders())));

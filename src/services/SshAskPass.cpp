@@ -9,7 +9,6 @@
 #include <QMutexLocker>
 #include <QRandomGenerator>
 #include <QThread>
-#include <QUuid>
 #include <QWaitCondition>
 
 #include <cstdio>
@@ -30,18 +29,40 @@ const QString kEnvAskPassMode = QStringLiteral("IMAGECOMPARE_SSH_ASKPASS_MODE");
 const QString kEnvAskPassSocket = QStringLiteral("IMAGECOMPARE_SSH_ASKPASS_SOCKET");
 const QString kEnvAskPassToken = QStringLiteral("IMAGECOMPARE_SSH_ASKPASS_TOKEN");
 
-QString generateRandomToken()
+QString generateRandomHex(int byteCount)
 {
-    QByteArray raw(32, Qt::Uninitialized);
+    QByteArray raw(byteCount, Qt::Uninitialized);
     auto *rng = QRandomGenerator::system();
     for (int i = 0; i < raw.size(); i += 4) {
         const quint32 v = rng->generate();
         raw[i] = static_cast<char>((v >> 24) & 0xFF);
-        raw[i + 1] = static_cast<char>((v >> 16) & 0xFF);
-        raw[i + 2] = static_cast<char>((v >> 8) & 0xFF);
-        raw[i + 3] = static_cast<char>(v & 0xFF);
+        if (i + 1 < raw.size()) raw[i + 1] = static_cast<char>((v >> 16) & 0xFF);
+        if (i + 2 < raw.size()) raw[i + 2] = static_cast<char>((v >> 8) & 0xFF);
+        if (i + 3 < raw.size()) raw[i + 3] = static_cast<char>(v & 0xFF);
     }
     return QString::fromLatin1(raw.toHex());
+}
+
+QString generateRandomToken()
+{
+    return generateRandomHex(32);
+}
+
+QString generateSocketName()
+{
+    const QString shortName = QStringLiteral("ic-ap-%1").arg(generateRandomHex(8));
+#ifdef Q_OS_UNIX
+    // macOS / BSD cap sockaddr_un::sun_path at 104 bytes, and QDir::tempPath()
+    // can already use 50+ bytes (/var/folders/.../T). Keep the full socket path
+    // compact and fall back to /tmp if TMPDIR is unusually long.
+    const QString candidate = QDir(QDir::tempPath()).filePath(shortName);
+    if (candidate.toUtf8().size() >= 96) {
+        return QStringLiteral("/tmp/") + shortName;
+    }
+    return candidate;
+#else
+    return shortName;
+#endif
 }
 
 bool isHostKeyPrompt(const QString &prompt)
@@ -316,8 +337,7 @@ private:
 
 SshAskPassServer::SshAskPassServer(const QString &secret)
     : m_secret(secret)
-    , m_socketName(QStringLiteral("imagecompare-askpass-%1")
-                       .arg(QUuid::createUuid().toString(QUuid::WithoutBraces)))
+    , m_socketName(generateSocketName())
     , m_token(generateRandomToken())
 {
 }
