@@ -85,6 +85,22 @@ bool isValidImage(const QString &filePath);
  */
 QSize getImageSize(const QString &filePath);
 
+/**
+ * @brief Normalize a rotation angle in degrees to one of {0, 90, 180, 270}.
+ *
+ * Non-multiples of 90 are rounded to the nearest right angle.
+ */
+int normalizeRotationDegrees(int degrees);
+
+/**
+ * @brief Rotate an image clockwise by a multiple of 90 degrees (0, 90, 180, 270).
+ *
+ * Negative angles rotate counter-clockwise (e.g. -90 == 270). Returns the input
+ * image unchanged when the normalized angle is 0 or the image is null, and
+ * preserves embedded color space metadata.
+ */
+QImage rotateByRightAngle(const QImage &image, int degrees);
+
 } // namespace ImageUtils
 
 #endif // IMAGEUTILS_H

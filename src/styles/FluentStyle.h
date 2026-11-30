@@ -124,7 +124,9 @@ enum class Icon
     Edit,
     More,
     Server,
-    ServerAdd
+    ServerAdd,
+    RotateLeft,
+    RotateRight
 };
 
 /**

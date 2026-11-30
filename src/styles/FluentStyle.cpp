@@ -257,6 +257,30 @@ public:
             painter->drawLine(QPointF(9.5, 11.7), QPointF(14.1, 11.7));
             break;
         }
+        case Icon::RotateLeft: {
+            // 285-degree counter-clockwise arc with open arrowhead at top-left.
+            const QRectF arcRect(3.2, 3.6, 9.6, 9.6);
+            painter->drawArc(arcRect, 220 * 16, 285 * 16);
+
+            QPainterPath arrow;
+            arrow.moveTo(4.1, 2.7);
+            arrow.lineTo(4.1, 5.6);
+            arrow.lineTo(7.0, 5.6);
+            painter->drawPath(arrow);
+            break;
+        }
+        case Icon::RotateRight: {
+            // Horizontal mirror of RotateLeft: clockwise arc with open arrowhead at top-right.
+            const QRectF arcRect(3.2, 3.6, 9.6, 9.6);
+            painter->drawArc(arcRect, 35 * 16, 285 * 16);
+
+            QPainterPath arrow;
+            arrow.moveTo(11.9, 2.7);
+            arrow.lineTo(11.9, 5.6);
+            arrow.lineTo(9.0, 5.6);
+            painter->drawPath(arrow);
+            break;
+        }
         }
 
         painter->restore();

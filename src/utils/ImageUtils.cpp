@@ -3,6 +3,9 @@
 #include <QBuffer>
 #include <QColorSpace>
 #include <QImageReader>
+#include <QTransform>
+
+#include <cmath>
 
 namespace ImageUtils
 {
@@ -133,6 +136,32 @@ QSize getImageSize(const QString &filePath)
 {
     QImageReader reader(filePath);
     return reader.size();
+}
+
+int normalizeRotationDegrees(int degrees)
+{
+    const int quarterTurns = static_cast<int>(std::lround(static_cast<double>(degrees) / 90.0));
+    return ((quarterTurns % 4) + 4) % 4 * 90;
+}
+
+QImage rotateByRightAngle(const QImage &image, int degrees)
+{
+    if (image.isNull()) {
+        return QImage();
+    }
+
+    const int normalized = normalizeRotationDegrees(degrees);
+    if (normalized == 0) {
+        return image;
+    }
+
+    QTransform transform;
+    transform.rotate(normalized);
+    QImage rotated = image.transformed(transform, Qt::FastTransformation);
+    if (rotated.colorSpace() != image.colorSpace()) {
+        rotated.setColorSpace(image.colorSpace());
+    }
+    return rotated;
 }
 
 } // namespace ImageUtils

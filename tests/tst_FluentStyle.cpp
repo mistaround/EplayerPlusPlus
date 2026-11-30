@@ -61,7 +61,9 @@ void tst_FluentStyle::testVectorIconsRenderCrisplyAcrossModes()
         FluentStyle::Icon::Edit,
         FluentStyle::Icon::More,
         FluentStyle::Icon::Server,
-        FluentStyle::Icon::ServerAdd
+        FluentStyle::Icon::ServerAdd,
+        FluentStyle::Icon::RotateLeft,
+        FluentStyle::Icon::RotateRight
     };
 
     auto hasOpaquePixel = [](const QImage &img) {
@@ -96,6 +98,14 @@ void tst_FluentStyle::testVectorIconsRenderCrisplyAcrossModes()
             QVERIFY(normalImg != disabledImg);
         }
     }
+
+    const QImage leftImg = FluentStyle::icon(FluentStyle::Icon::RotateLeft)
+                               .pixmap(QSize(16, 16), 2.0, QIcon::Normal, QIcon::Off)
+                               .toImage();
+    const QImage rightImg = FluentStyle::icon(FluentStyle::Icon::RotateRight)
+                                .pixmap(QSize(16, 16), 2.0, QIcon::Normal, QIcon::Off)
+                                .toImage();
+    QVERIFY(leftImg != rightImg);
 }
 
 QTEST_MAIN(tst_FluentStyle)

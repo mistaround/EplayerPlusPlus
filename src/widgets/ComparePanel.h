@@ -91,6 +91,7 @@ public:
     void setImageOnly(bool enabled);
     void setMagnifierEnabled(bool enabled);
     void setImageInformationVisible(bool visible);
+    int cellRotation(int cellIndex) const;
 
     /**
      * @brief Render a single composite image of the current comparison grid
@@ -162,6 +163,8 @@ private:
         QWidget *markButtonsContainer = nullptr;
         QHBoxLayout *markButtonsLayout = nullptr;
         QList<QPushButton *> markButtons;
+        QPushButton *rotateLeftButton = nullptr;
+        QPushButton *rotateRightButton = nullptr;
         QPushButton *renameButton = nullptr;
         QWidget *compareButtonsContainer = nullptr;
         FlowLayout *compareButtonsLayout = nullptr;
@@ -172,6 +175,9 @@ private:
         QString customDisplayName;
         QImage originalImage;
         QImage previewImage;
+        QImage rotatedOriginalImage;
+        QImage rotatedPreviewImage;
+        int rotationDegrees = 0;
         QImage cachedToleranceImage;   // Cached tolerance map (full res)
         int cachedToleranceThreshold = -1;     // Threshold used to build the cache
         // Cache for imageForCompare()'s resize-to-largest scaling. The first
@@ -246,6 +252,11 @@ private:
     bool handleNumberCompareKeyRelease(QKeyEvent *event);
     void finishKeyboardComparePreview();
     void renameCell(int cellIndex);
+    void rotateCell(int cellIndex, int deltaDegrees);
+    void rotateAllCells(int deltaDegrees);
+    void rotateCells(const QList<int> &cellIndices, int deltaDegrees);
+    void updateRotatedImages(ImageCell &cell);
+    void resetCellRotation(ImageCell &cell);
     void updateCellHeader(int cellIndex);
     void updateImageNameOverlay(int cellIndex);
     void positionImageNameOverlay(int cellIndex);

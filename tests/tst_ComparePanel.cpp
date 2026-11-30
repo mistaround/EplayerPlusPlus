@@ -58,6 +58,10 @@ private slots:
     void copyComparisonImage_doesNotMislabelDuringSwapPreview();
     void copyComparisonImage_handlesPartialGridToleranceAndReorder();
     void longFolderNames_elideHeadersWithoutHorizontalOverflow();
+    void rotateButtons_presentAboveEachGridImageInHeader();
+    void rotateButtons_clickRotatesOnlyCurrentCellLeftAndRight();
+    void rotateButtons_ctrlClickRotatesAllCells();
+    void rotateButtons_integratesWithSwapToleranceResizeCopyReorderAndSwitch();
 
 private:
     static QString createImageInFolder(const QString &folderPath, const QString &name, const QColor &color);
@@ -1806,6 +1810,440 @@ void tst_ComparePanel::magnifierSynchronizesAcrossImages()
     QTRY_VERIFY(right->grab().toImage() != original);
     panel.setImageInformationVisible(false);
     QCOMPARE(right->grab().toImage(), original);
+}
+
+namespace
+{
+QString createCornerImage(const QString &folderPath,
+                          const QString &name,
+                          int width,
+                          int height,
+                          const QColor &topLeft,
+                          const QColor &topRight,
+                          const QColor &bottomLeft,
+                          const QColor &bottomRight)
+{
+    QImage image(width, height, QImage::Format_ARGB32);
+    image.fill(QColor(40, 40, 40));
+    image.setPixelColor(0, 0, topLeft);
+    image.setPixelColor(width - 1, 0, topRight);
+    image.setPixelColor(0, height - 1, bottomLeft);
+    image.setPixelColor(width - 1, height - 1, bottomRight);
+    const QString path = folderPath + QLatin1Char('/') + name;
+    return image.save(path) ? path : QString();
+}
+} // namespace
+
+void tst_ComparePanel::rotateButtons_presentAboveEachGridImageInHeader()
+{
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+
+    CompareSession session;
+    ComparePanel panel(&session, nullptr, nullptr);
+    panel.resize(1100, 720);
+    panel.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&panel));
+
+    QList<QPair<QString, QString>> selected;
+    for (int i = 0; i < 3; ++i) {
+        const QString folder = root.filePath(QStringLiteral("folder_%1").arg(i));
+        QVERIFY(QDir().mkpath(folder));
+        const QString imagePath = createImageInFolder(
+            folder, QStringLiteral("img_%1.png").arg(i), QColor::fromHsv(i * 90, 220, 220));
+        QVERIFY(!imagePath.isEmpty());
+        QVERIFY(session.addFolder(folder));
+        selected.append({folder, imagePath});
+    }
+    panel.setSelectedImages(selected);
+    QCoreApplication::processEvents();
+
+    const auto cells = sortedCells(panel);
+    QCOMPARE(cells.size(), 3);
+    for (QWidget *cell : cells) {
+        auto *rotateLeft = cell->findChild<QPushButton *>(
+            QStringLiteral("compareCellRotateLeftButton"));
+        auto *rotateRight = cell->findChild<QPushButton *>(
+            QStringLiteral("compareCellRotateRightButton"));
+        auto *renameBtn = cell->findChild<QPushButton *>(
+            QStringLiteral("compareCellRenameButton"));
+        auto *imageWidget = cell->findChild<ZoomableImageWidget *>();
+        QVERIFY(rotateLeft != nullptr);
+        QVERIFY(rotateRight != nullptr);
+        QVERIFY(renameBtn != nullptr);
+        QVERIFY(imageWidget != nullptr);
+
+        QVERIFY(rotateLeft->isVisible());
+        QVERIFY(rotateRight->isVisible());
+        QVERIFY(!rotateLeft->icon().isNull());
+        QVERIFY(!rotateRight->icon().isNull());
+        QVERIFY(rotateLeft->toolTip().contains(QStringLiteral("Ctrl")));
+        QVERIFY(rotateRight->toolTip().contains(QStringLiteral("Ctrl")));
+
+        const QRect leftRect(rotateLeft->mapTo(cell, QPoint(0, 0)), rotateLeft->size());
+        const QRect rightRect(rotateRight->mapTo(cell, QPoint(0, 0)), rotateRight->size());
+        const QRect renameRect(renameBtn->mapTo(cell, QPoint(0, 0)), renameBtn->size());
+        const QRect imageRect(imageWidget->mapTo(cell, QPoint(0, 0)), imageWidget->size());
+
+        // Both rotation buttons sit above the image, left button to the left of right button,
+        // without overlapping each other or the rename button.
+        QVERIFY(leftRect.bottom() < imageRect.top());
+        QVERIFY(rightRect.bottom() < imageRect.top());
+        QVERIFY(leftRect.right() < rightRect.left());
+        QVERIFY(!leftRect.intersects(rightRect));
+        QVERIFY(!rightRect.intersects(renameRect));
+    }
+}
+
+void tst_ComparePanel::rotateButtons_clickRotatesOnlyCurrentCellLeftAndRight()
+{
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+
+    CompareSession session;
+    ComparePanel panel(&session, nullptr, nullptr);
+    panel.resize(1100, 720);
+    panel.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&panel));
+
+    const QColor tl(220, 20, 20);
+    const QColor tr(20, 220, 20);
+    const QColor bl(20, 20, 220);
+    const QColor br(220, 220, 20);
+
+    QList<QPair<QString, QString>> selected;
+    for (int i = 0; i < 3; ++i) {
+        const QString folder = root.filePath(QStringLiteral("folder_%1").arg(i));
+        QVERIFY(QDir().mkpath(folder));
+        const QString imagePath = createCornerImage(
+            folder, QStringLiteral("img_%1.png").arg(i), 6, 4, tl, tr, bl, br);
+        QVERIFY(!imagePath.isEmpty());
+        QVERIFY(session.addFolder(folder));
+        selected.append({folder, imagePath});
+    }
+    panel.setSelectedImages(selected);
+    QCoreApplication::processEvents();
+
+    const auto cells = sortedCells(panel);
+    QCOMPARE(cells.size(), 3);
+    auto *w0 = cells[0]->findChild<ZoomableImageWidget *>();
+    auto *w1 = cells[1]->findChild<ZoomableImageWidget *>();
+    auto *w2 = cells[2]->findChild<ZoomableImageWidget *>();
+    auto *header0 = cells[0]->findChild<QLabel *>(QStringLiteral("compareCellHeaderLabel"));
+    auto *rotateLeft0 = cells[0]->findChild<QPushButton *>(
+        QStringLiteral("compareCellRotateLeftButton"));
+    auto *rotateRight0 = cells[0]->findChild<QPushButton *>(
+        QStringLiteral("compareCellRotateRightButton"));
+    QVERIFY(w0 && w1 && w2 && header0 && rotateLeft0 && rotateRight0);
+
+    QCOMPARE(w0->image().size(), QSize(6, 4));
+    QCOMPARE(panel.cellRotation(0), 0);
+    QVERIFY(header0->text().contains(QStringLiteral("6 × 4")));
+    QVERIFY(!header0->text().contains(QStringLiteral("°")));
+
+    // Plain click Rotate Right on cell 0 rotates ONLY cell 0 clockwise 90° (6x4 -> 4x6).
+    QTest::mouseClick(rotateRight0, Qt::LeftButton);
+    QCOMPARE(panel.cellRotation(0), 90);
+    QCOMPARE(panel.cellRotation(1), 0);
+    QCOMPARE(panel.cellRotation(2), 0);
+    QCOMPARE(w0->image().size(), QSize(4, 6));
+    QCOMPARE(w0->image().pixelColor(0, 0), bl);
+    QCOMPARE(w0->image().pixelColor(3, 0), tl);
+    QCOMPARE(w0->image().pixelColor(0, 5), br);
+    QCOMPARE(w0->image().pixelColor(3, 5), tr);
+    QVERIFY(header0->text().contains(QStringLiteral("4 × 6")));
+    QVERIFY(header0->text().contains(QStringLiteral("90°")));
+    QCOMPARE(w1->image().size(), QSize(6, 4));
+    QCOMPARE(w2->image().size(), QSize(6, 4));
+
+    // Plain click Rotate Left returns cell 0 to 0°.
+    QTest::mouseClick(rotateLeft0, Qt::LeftButton);
+    QCOMPARE(panel.cellRotation(0), 0);
+    QCOMPARE(w0->image().size(), QSize(6, 4));
+    QCOMPARE(w0->image().pixelColor(0, 0), tl);
+    QCOMPARE(w0->image().pixelColor(5, 0), tr);
+    QVERIFY(header0->text().contains(QStringLiteral("6 × 4")));
+    QVERIFY(!header0->text().contains(QStringLiteral("°")));
+
+    // Plain click Rotate Left again rotates cell 0 counter-clockwise 90° (270°).
+    QTest::mouseClick(rotateLeft0, Qt::LeftButton);
+    QCOMPARE(panel.cellRotation(0), 270);
+    QCOMPARE(panel.cellRotation(1), 0);
+    QCOMPARE(w0->image().size(), QSize(4, 6));
+    QCOMPARE(w0->image().pixelColor(0, 0), tr);
+    QCOMPARE(w0->image().pixelColor(3, 0), br);
+    QCOMPARE(w0->image().pixelColor(0, 5), tl);
+    QCOMPARE(w0->image().pixelColor(3, 5), bl);
+    QVERIFY(header0->text().contains(QStringLiteral("270°")));
+
+    // Three more left clicks complete the full 360° cycle back to 0°.
+    QTest::mouseClick(rotateLeft0, Qt::LeftButton);
+    QCOMPARE(panel.cellRotation(0), 180);
+    QTest::mouseClick(rotateLeft0, Qt::LeftButton);
+    QCOMPARE(panel.cellRotation(0), 90);
+    QTest::mouseClick(rotateLeft0, Qt::LeftButton);
+    QCOMPARE(panel.cellRotation(0), 0);
+    QCOMPARE(w0->image().size(), QSize(6, 4));
+    QCOMPARE(w0->image().pixelColor(0, 0), tl);
+}
+
+void tst_ComparePanel::rotateButtons_ctrlClickRotatesAllCells()
+{
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+
+    CompareSession session;
+    ComparePanel panel(&session, nullptr, nullptr);
+    panel.resize(1100, 720);
+    panel.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&panel));
+
+    const QColor tl(220, 20, 20);
+    const QColor tr(20, 220, 20);
+    const QColor bl(20, 20, 220);
+    const QColor br(220, 220, 20);
+
+    QStringList folders;
+    QList<QPair<QString, QString>> selected;
+    for (int i = 0; i < 4; ++i) {
+        const QString folder = root.filePath(QStringLiteral("folder_%1").arg(i));
+        QVERIFY(QDir().mkpath(folder));
+        folders.append(folder);
+        QVERIFY(session.addFolder(folder));
+        // Leave cell 3 empty to verify Ctrl+click skips unloaded slots cleanly.
+        if (i < 3) {
+            const QString imagePath = createCornerImage(
+                folder, QStringLiteral("img_%1.png").arg(i), 6, 4, tl, tr, bl, br);
+            QVERIFY(!imagePath.isEmpty());
+            selected.append({folder, imagePath});
+        }
+    }
+    panel.setSelectedImages(selected);
+    QCoreApplication::processEvents();
+
+    const auto cells = sortedCells(panel);
+    QCOMPARE(cells.size(), 4);
+    auto *w0 = cells[0]->findChild<ZoomableImageWidget *>();
+    auto *w1 = cells[1]->findChild<ZoomableImageWidget *>();
+    auto *w2 = cells[2]->findChild<ZoomableImageWidget *>();
+    auto *w3 = cells[3]->findChild<ZoomableImageWidget *>();
+    auto *rotateRight0 = cells[0]->findChild<QPushButton *>(
+        QStringLiteral("compareCellRotateRightButton"));
+    auto *rotateRight1 = cells[1]->findChild<QPushButton *>(
+        QStringLiteral("compareCellRotateRightButton"));
+    auto *rotateLeft2 = cells[2]->findChild<QPushButton *>(
+        QStringLiteral("compareCellRotateLeftButton"));
+    QVERIFY(w0 && w1 && w2 && w3 && rotateRight0 && rotateRight1 && rotateLeft2);
+
+    // Pre-rotate cell 0 by 90° so cells start at different angles (90°, 0°, 0°, empty).
+    QTest::mouseClick(rotateRight0, Qt::LeftButton);
+    QCOMPARE(panel.cellRotation(0), 90);
+    QCOMPARE(panel.cellRotation(1), 0);
+    QCOMPARE(panel.cellRotation(2), 0);
+    QCOMPARE(panel.cellRotation(3), 0);
+
+    // Ctrl+click Rotate Right on cell 1 advances ALL populated grids by +90°.
+    QTest::mouseClick(rotateRight1, Qt::LeftButton, Qt::ControlModifier);
+    QCOMPARE(panel.cellRotation(0), 180);
+    QCOMPARE(panel.cellRotation(1), 90);
+    QCOMPARE(panel.cellRotation(2), 90);
+    QCOMPARE(panel.cellRotation(3), 0);
+    QCOMPARE(w0->image().size(), QSize(6, 4));
+    QCOMPARE(w0->image().pixelColor(0, 0), br);
+    QCOMPARE(w1->image().size(), QSize(4, 6));
+    QCOMPARE(w1->image().pixelColor(0, 0), bl);
+    QCOMPARE(w2->image().size(), QSize(4, 6));
+    QCOMPARE(w2->image().pixelColor(0, 0), bl);
+    QVERIFY(w3->image().isNull());
+
+    // Ctrl+click Rotate Left on cell 2 rotates ALL populated grids by -90°.
+    QTest::mouseClick(rotateLeft2, Qt::LeftButton, Qt::ControlModifier);
+    QCOMPARE(panel.cellRotation(0), 90);
+    QCOMPARE(panel.cellRotation(1), 0);
+    QCOMPARE(panel.cellRotation(2), 0);
+    QCOMPARE(panel.cellRotation(3), 0);
+    QCOMPARE(w0->image().size(), QSize(4, 6));
+    QCOMPARE(w1->image().size(), QSize(6, 4));
+    QCOMPARE(w2->image().size(), QSize(6, 4));
+    QCOMPARE(w1->image().pixelColor(0, 0), tl);
+    QCOMPARE(w2->image().pixelColor(0, 0), tl);
+}
+
+void tst_ComparePanel::rotateButtons_integratesWithSwapToleranceResizeCopyReorderAndSwitch()
+{
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+
+    const QString folder0 = root.filePath(QStringLiteral("folder_0"));
+    const QString folder1 = root.filePath(QStringLiteral("folder_1"));
+    QVERIFY(QDir().mkpath(folder0));
+    QVERIFY(QDir().mkpath(folder1));
+
+    // Upright 40x20 image with left half red and right half blue.
+    QImage upright(40, 20, QImage::Format_ARGB32);
+    for (int y = 0; y < upright.height(); ++y) {
+        for (int x = 0; x < upright.width(); ++x) {
+            upright.setPixelColor(x, y, x < 20 ? QColor(220, 30, 30) : QColor(30, 60, 220));
+        }
+    }
+    const QString path0 = folder0 + QStringLiteral("/upright.png");
+    QVERIFY(upright.save(path0));
+
+    // Second image is the same pattern pre-rotated 90° CCW (20x40: bottom half red, top half blue),
+    // so rotating it 90° clockwise aligns it pixel-for-pixel with upright!
+    QImage sideways(20, 40, QImage::Format_ARGB32);
+    for (int y = 0; y < sideways.height(); ++y) {
+        for (int x = 0; x < sideways.width(); ++x) {
+            sideways.setPixelColor(x, y, y >= 20 ? QColor(220, 30, 30) : QColor(30, 60, 220));
+        }
+    }
+    const QString path1 = folder1 + QStringLiteral("/sideways.png");
+    QVERIFY(sideways.save(path1));
+
+    const QString path0Alt = createImageInFolder(folder0, QStringLiteral("alt.png"), Qt::green);
+    QVERIFY(!path0Alt.isEmpty());
+
+    CompareSession session;
+    ComparePanel panel(&session, nullptr, nullptr);
+    panel.resize(1100, 720);
+    panel.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&panel));
+
+    QVERIFY(session.addFolder(folder0));
+    QVERIFY(session.addFolder(folder1));
+    panel.setSelectedImages({{folder0, path0}, {folder1, path1}});
+    QCoreApplication::processEvents();
+
+    auto cells = sortedCells(panel);
+    QCOMPARE(cells.size(), 2);
+    auto *w0 = cells[0]->findChild<ZoomableImageWidget *>();
+    auto *w1 = cells[1]->findChild<ZoomableImageWidget *>();
+    auto *rotateRight0 = cells[0]->findChild<QPushButton *>(
+        QStringLiteral("compareCellRotateRightButton"));
+    auto *rotateRight1 = cells[1]->findChild<QPushButton *>(
+        QStringLiteral("compareCellRotateRightButton"));
+    auto *compareBtn0 = cells[0]->findChild<QPushButton *>(
+        QStringLiteral("compareTargetButton"));
+    QVERIFY(w0 && w1 && rotateRight0 && rotateRight1 && compareBtn0);
+
+    // 1. Tolerance mode: before rotating cell 1, tolerance map has target cell 1's size (20x40)
+    // and marks mismatched pixels red.
+    panel.setCompareMode(ComparePanel::ToleranceMode);
+    panel.setComparisonThreshold(5);
+    QTest::mouseClick(compareBtn0, Qt::LeftButton);
+    QTRY_VERIFY_WITH_TIMEOUT(w1->image().size() == QSize(20, 40) &&
+                             w1->image().pixelColor(5, 10).red() > w1->image().pixelColor(5, 10).green() + 50,
+                             3000);
+
+    // Rotate cell 1 right by 90°: cell 1 now matches cell 0 pixel-for-pixel, so
+    // the active tolerance map refreshes automatically into zero-diff grayscale!
+    QTest::mouseClick(rotateRight1, Qt::LeftButton);
+    QCOMPARE(panel.cellRotation(1), 90);
+    QTRY_VERIFY_WITH_TIMEOUT(
+        w1->image().size() == QSize(40, 20) &&
+        w1->image().pixelColor(5, 10).red() == w1->image().pixelColor(5, 10).green() &&
+        w1->image().pixelColor(5, 10).green() == w1->image().pixelColor(5, 10).blue(),
+        3000);
+
+    // 2. Swap mode: return to SwapMode, rotate cell 0 by 90° (20x40), press compare button ->
+    // cell 1 previews cell 0's rotated 20x40 image, release restores cell 1's rotated 40x20 image.
+    panel.setCompareMode(ComparePanel::SwapMode);
+    QCOMPARE(w1->image().size(), QSize(40, 20));
+    QTest::mouseClick(rotateRight0, Qt::LeftButton);
+    QCOMPARE(panel.cellRotation(0), 90);
+    QCOMPARE(w0->image().size(), QSize(20, 40));
+
+    QTest::mousePress(compareBtn0, Qt::LeftButton);
+    QCOMPARE(w1->image().size(), QSize(20, 40));
+    QTest::mouseRelease(compareBtn0, Qt::LeftButton);
+    QCOMPARE(w1->image().size(), QSize(40, 20));
+
+    // 3. Copy comparison image captures rotated orientation (top red / bottom blue for cell 0).
+    const QImage composite = panel.buildComparisonImage();
+    QVERIFY(!composite.isNull());
+    bool sawTopRedOnLeft = false;
+    bool sawBottomBlueOnLeft = false;
+    const int leftHalfW = composite.width() / 2;
+    const int midY = composite.height() * 65 / 100;
+    for (int y = composite.height() / 3; y < midY; y += 2) {
+        for (int x = 0; x < leftHalfW; x += 2) {
+            const QColor c = composite.pixelColor(x, y);
+            if (c.red() > 190 && c.blue() < 60 && c.green() < 60) {
+                sawTopRedOnLeft = true;
+            }
+        }
+    }
+    for (int y = midY; y < composite.height(); y += 2) {
+        for (int x = 0; x < leftHalfW; x += 2) {
+            const QColor c = composite.pixelColor(x, y);
+            if (c.blue() > 190 && c.red() < 60 && c.green() < 90) {
+                sawBottomBlueOnLeft = true;
+            }
+        }
+    }
+    QVERIFY(sawTopRedOnLeft);
+    QVERIFY(sawBottomBlueOnLeft);
+
+    // 4. Resize-to-largest uses rotated dimensions: cell 0 is 20x40, cell 1 is 40x20 ->
+    // equal area 800, wider wins (40x20); rotate cell 1 by +90° (now 180°, 20x40) ->
+    // both become 20x40, and rotating cell 0 back to 0° (40x20) makes reference 40x20!
+    panel.setResizeToFirstImageEnabled(true);
+    QTRY_COMPARE_WITH_TIMEOUT(w0->image().size(), QSize(40, 20), 3000);
+    QTRY_COMPARE_WITH_TIMEOUT(w1->image().size(), QSize(40, 20), 3000);
+    QTest::mouseClick(rotateRight1, Qt::LeftButton); // cell 1: 90° -> 180° (20x40)
+    QCOMPARE(panel.cellRotation(1), 180);
+    QTRY_COMPARE_WITH_TIMEOUT(w0->image().size(), QSize(20, 40), 3000);
+    QTRY_COMPARE_WITH_TIMEOUT(w1->image().size(), QSize(20, 40), 3000);
+    panel.setResizeToFirstImageEnabled(false);
+
+    // 5. Folder swap carries rotation state and keeps button targets wired to the moved cell.
+    // Currently cell 0 has 90°, cell 1 has 180°.
+    QVERIFY(session.swapFolders(0, 1));
+    QCoreApplication::processEvents();
+    QCOMPARE(panel.cellRotation(0), 180);
+    QCOMPARE(panel.cellRotation(1), 90);
+    cells = sortedCells(panel);
+    auto *swappedRotateRight0 = cells[0]->findChild<QPushButton *>(
+        QStringLiteral("compareCellRotateRightButton"));
+    QVERIFY(swappedRotateRight0 != nullptr);
+    QTest::mouseClick(swappedRotateRight0, Qt::LeftButton);
+    QCOMPARE(panel.cellRotation(0), 270);
+    QCOMPARE(panel.cellRotation(1), 90);
+
+    // 6. Switching to a different image resets only that cell's rotation to 0°.
+    panel.setSelectedImages({{folder1, path1}, {folder0, path0Alt}});
+    QCoreApplication::processEvents();
+    QCOMPARE(panel.cellRotation(0), 270);
+    QCOMPARE(panel.cellRotation(1), 0);
+
+    // 7. Preview-to-full upgrade preserves user rotation made while preview was displayed.
+    const QString pendingPath = folder0 + QStringLiteral("/pending_upgrade.png");
+    panel.setSelectedImages({{folder1, path1}, {folder0, pendingPath}});
+    QImage previewImg(12, 8, QImage::Format_ARGB32);
+    previewImg.fill(Qt::cyan);
+    QVERIFY(QMetaObject::invokeMethod(&panel, "onThumbnailReady",
+                                      Qt::DirectConnection,
+                                      Q_ARG(QString, pendingPath),
+                                      Q_ARG(QImage, previewImg)));
+    cells = sortedCells(panel);
+    auto *swappedWidget1 = cells[1]->findChild<ZoomableImageWidget *>();
+    auto *swappedRotateLeft1 = cells[1]->findChild<QPushButton *>(
+        QStringLiteral("compareCellRotateLeftButton"));
+    QVERIFY(swappedWidget1 && swappedRotateLeft1);
+    QCOMPARE(swappedWidget1->image().size(), QSize(12, 8));
+
+    QTest::mouseClick(swappedRotateLeft1, Qt::LeftButton);
+    QCOMPARE(panel.cellRotation(1), 270);
+    QCOMPARE(swappedWidget1->image().size(), QSize(8, 12));
+
+    QImage fullImg(24, 16, QImage::Format_ARGB32);
+    fullImg.fill(Qt::magenta);
+    QVERIFY(QMetaObject::invokeMethod(&panel, "onImageReady",
+                                      Qt::DirectConnection,
+                                      Q_ARG(QString, pendingPath),
+                                      Q_ARG(QImage, fullImg)));
+    QCOMPARE(panel.cellRotation(1), 270);
+    QCOMPARE(swappedWidget1->image().size(), QSize(16, 24));
 }
 
 QTEST_MAIN(tst_ComparePanel)
