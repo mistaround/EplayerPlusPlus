@@ -61,6 +61,8 @@ class tst_MainWindow : public QObject
     Q_OBJECT
 
 private slots:
+    void initTestCase();
+    void cleanupTestCase();
     void commandBar_removesDeadMenuAndBrowseButtons();
     void commandBar_usesVectorIconsAndCleanThresholdReadout();
     void commandBar_overflowsCleanlyAtMinimumWindowWidth_data();
@@ -81,6 +83,18 @@ private:
     static void clickRow(QListView *view, int row);
     static bool isRowSelected(QListView *view, int row);
 };
+
+void tst_MainWindow::initTestCase()
+{
+    QCoreApplication::setOrganizationName(QStringLiteral("ImageCompare_Test"));
+    QCoreApplication::setApplicationName(QStringLiteral("tst_MainWindow"));
+    QSettings().clear();
+}
+
+void tst_MainWindow::cleanupTestCase()
+{
+    QSettings().clear();
+}
 
 QList<QListView *> tst_MainWindow::sortedViews(BrowsePanel &panel)
 {

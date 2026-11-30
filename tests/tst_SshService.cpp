@@ -128,7 +128,7 @@ void tst_SshService::askPassServer_enforcesTokenAndSingleAttempt()
         sock.write(req);
         sock.waitForBytesWritten(2000);
         QByteArray resp;
-        while (sock.waitForReadyRead(2000)) {
+        while (sock.bytesAvailable() > 0 || sock.waitForReadyRead(2000)) {
             resp.append(sock.readAll());
         }
         return resp;
