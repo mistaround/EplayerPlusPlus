@@ -37,6 +37,9 @@ private slots:
     void testStripColorProfile_nullImageIsNoop();
     void testGenerateThumbnail_ignoreColorProfileStripsTag();
     void testGenerateThumbnail_keepsColorProfileByDefault();
+    void testNormalizeRotationDegrees();
+    void testRotateByRightAngle_cornersAndDimensions();
+    void testRotateByRightAngle_preservesColorSpace();
 
 private:
     QTemporaryDir m_tempDir;
@@ -256,6 +259,86 @@ void tst_ImageUtils::imageInformationReadsExifAndHistogram()
     QCOMPARE(info.histogram[2][255], quint64(1));
     QCOMPARE(info.histogram[0][2], quint64(0));
     QVERIFY(readImageInformation(m_testImagePath, image).exifLines.isEmpty());
+}
+
+void tst_ImageUtils::testNormalizeRotationDegrees()
+{
+    QCOMPARE(ImageUtils::normalizeRotationDegrees(0), 0);
+    QCOMPARE(ImageUtils::normalizeRotationDegrees(90), 90);
+    QCOMPARE(ImageUtils::normalizeRotationDegrees(180), 180);
+    QCOMPARE(ImageUtils::normalizeRotationDegrees(270), 270);
+    QCOMPARE(ImageUtils::normalizeRotationDegrees(360), 0);
+    QCOMPARE(ImageUtils::normalizeRotationDegrees(450), 90);
+    QCOMPARE(ImageUtils::normalizeRotationDegrees(-90), 270);
+    QCOMPARE(ImageUtils::normalizeRotationDegrees(-180), 180);
+    QCOMPARE(ImageUtils::normalizeRotationDegrees(-270), 90);
+    QCOMPARE(ImageUtils::normalizeRotationDegrees(-360), 0);
+}
+
+void tst_ImageUtils::testRotateByRightAngle_cornersAndDimensions()
+{
+    QVERIFY(ImageUtils::rotateByRightAngle(QImage(), 90).isNull());
+
+    // 4x2 asymmetric test image with distinct corner colors.
+    QImage src(4, 2, QImage::Format_ARGB32);
+    src.fill(Qt::black);
+    const QColor topLeft(220, 20, 20);
+    const QColor topRight(20, 220, 20);
+    const QColor bottomLeft(20, 20, 220);
+    const QColor bottomRight(220, 220, 20);
+    src.setPixelColor(0, 0, topLeft);
+    src.setPixelColor(3, 0, topRight);
+    src.setPixelColor(0, 1, bottomLeft);
+    src.setPixelColor(3, 1, bottomRight);
+
+    const QImage rot0 = ImageUtils::rotateByRightAngle(src, 0);
+    QCOMPARE(rot0.cacheKey(), src.cacheKey());
+    QCOMPARE(rot0.size(), QSize(4, 2));
+
+    const QImage rot360 = ImageUtils::rotateByRightAngle(src, 360);
+    QCOMPARE(rot360.cacheKey(), src.cacheKey());
+
+    // Clockwise 90° (rotate right): 4x2 -> 2x4.
+    const QImage rot90 = ImageUtils::rotateByRightAngle(src, 90);
+    QCOMPARE(rot90.size(), QSize(2, 4));
+    QCOMPARE(rot90.pixelColor(0, 0), bottomLeft);
+    QCOMPARE(rot90.pixelColor(1, 0), topLeft);
+    QCOMPARE(rot90.pixelColor(0, 3), bottomRight);
+    QCOMPARE(rot90.pixelColor(1, 3), topRight);
+
+    // 180°: 4x2 -> 4x2.
+    const QImage rot180 = ImageUtils::rotateByRightAngle(src, 180);
+    QCOMPARE(rot180.size(), QSize(4, 2));
+    QCOMPARE(rot180.pixelColor(0, 0), bottomRight);
+    QCOMPARE(rot180.pixelColor(3, 0), bottomLeft);
+    QCOMPARE(rot180.pixelColor(0, 1), topRight);
+    QCOMPARE(rot180.pixelColor(3, 1), topLeft);
+
+    // Counter-clockwise 90° (-90° / 270°, rotate left): 4x2 -> 2x4.
+    const QImage rot270 = ImageUtils::rotateByRightAngle(src, -90);
+    QCOMPARE(rot270.size(), QSize(2, 4));
+    QCOMPARE(rot270.pixelColor(0, 0), topRight);
+    QCOMPARE(rot270.pixelColor(1, 0), bottomRight);
+    QCOMPARE(rot270.pixelColor(0, 3), topLeft);
+    QCOMPARE(rot270.pixelColor(1, 3), bottomLeft);
+    QCOMPARE(ImageUtils::rotateByRightAngle(src, 270), rot270);
+}
+
+void tst_ImageUtils::testRotateByRightAngle_preservesColorSpace()
+{
+    QImage tagged(8, 6, QImage::Format_ARGB32);
+    tagged.fill(Qt::white);
+    tagged.setColorSpace(QColorSpace(QColorSpace::DisplayP3));
+    const QImage rotatedTagged = ImageUtils::rotateByRightAngle(tagged, 90);
+    QCOMPARE(rotatedTagged.size(), QSize(6, 8));
+    QCOMPARE(rotatedTagged.colorSpace(), tagged.colorSpace());
+
+    QImage untagged(8, 6, QImage::Format_ARGB32);
+    untagged.fill(Qt::white);
+    ImageUtils::stripColorProfile(untagged);
+    const QImage rotatedUntagged = ImageUtils::rotateByRightAngle(untagged, -90);
+    QCOMPARE(rotatedUntagged.size(), QSize(6, 8));
+    QVERIFY(!rotatedUntagged.colorSpace().isValid());
 }
 
 QTEST_MAIN(tst_ImageUtils)

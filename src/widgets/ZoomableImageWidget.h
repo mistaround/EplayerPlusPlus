@@ -5,11 +5,13 @@
 #include <QImage>
 #include <QPixmap>
 #include <QPointF>
+#include <memory>
 #include <optional>
 
 #include "services/ImageInformation.h"
 
 class QPainter;
+class SshBackend;
 template<class T> class QFutureWatcher;
 
 /**
@@ -47,6 +49,7 @@ public:
     QImage renderMagnifier(const QImage &image, const QPointF &anchor, QRectF &relativeFrame) const;
     void setImageInformationVisible(bool visible);
     void setImageInformationSource(const QString &path, const QImage &original);
+    void setSshBackend(std::shared_ptr<SshBackend> sshBackend);
 
     /**
      * @brief Get the current zoom level. 1.0 = fit-to-view.
@@ -228,6 +231,7 @@ private:
     QImage m_informationSource;
     std::optional<ImageInformation> m_information;
     QFutureWatcher<ImageInformation> *m_informationWatcher = nullptr;
+    std::shared_ptr<SshBackend> m_sshBackend;
     QImage m_image;
     QString m_text;           ///< Placeholder text when no image
     double m_zoomLevel = 1.0; ///< 1.0 = fit-to-view, >1.0 = zoomed in

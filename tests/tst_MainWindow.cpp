@@ -62,6 +62,7 @@ class tst_MainWindow : public QObject
 
 private slots:
     void initTestCase();
+    void cleanupTestCase();
     void commandBar_removesDeadMenuAndBrowseButtons();
     void commandBar_usesVectorIconsAndCleanThresholdReadout();
     void commandBar_overflowsCleanlyAtMinimumWindowWidth_data();
@@ -77,7 +78,6 @@ private slots:
     void browsePanel_notCollapsibleButHidableByToggle();
 
 private:
-    QTemporaryDir m_settingsDir;
     static QList<QListView *> sortedViews(BrowsePanel &panel);
     static void waitForRows(QListView *view, int rows);
     static void clickRow(QListView *view, int row);
@@ -86,10 +86,14 @@ private:
 
 void tst_MainWindow::initTestCase()
 {
-    QVERIFY(m_settingsDir.isValid());
-    QCoreApplication::setOrganizationName(QStringLiteral("ImageCompareTests"));
-    QSettings::setDefaultFormat(QSettings::IniFormat);
-    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_settingsDir.path());
+    QCoreApplication::setOrganizationName(QStringLiteral("ImageCompare_Test"));
+    QCoreApplication::setApplicationName(QStringLiteral("tst_MainWindow"));
+    QSettings().clear();
+}
+
+void tst_MainWindow::cleanupTestCase()
+{
+    QSettings().clear();
 }
 
 QList<QListView *> tst_MainWindow::sortedViews(BrowsePanel &panel)
@@ -167,6 +171,7 @@ void tst_MainWindow::commandBar_usesVectorIconsAndCleanThresholdReadout()
 
     const QStringList expectedIconButtons = {
         QStringLiteral("添加"),
+        QStringLiteral("SSH"),
         QStringLiteral("刷新"),
         QStringLiteral("清空"),
         QStringLiteral("交换"),

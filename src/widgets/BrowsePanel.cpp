@@ -5,6 +5,8 @@
 #include "models/ImageListModel.h"
 #include "services/ImageLoader.h"
 #include "services/ImageMarkManager.h"
+#include "services/SshService.h"
+#include "utils/SshTypes.h"
 
 #include <QAbstractItemView>
 #include <QApplication>
@@ -831,6 +833,16 @@ void BrowsePanel::setImageMarkManager(ImageMarkManager *manager)
     }
 }
 
+void BrowsePanel::setSshService(SshService *sshService)
+{
+    m_sshService = sshService;
+    for (auto &column : m_columns) {
+        if (column.model) {
+            column.model->setSshService(m_sshService);
+        }
+    }
+}
+
 void BrowsePanel::setFuzzyFileNameMatchEnabled(bool enabled)
 {
     m_fuzzyFileNameMatch = enabled;
@@ -985,6 +997,7 @@ void BrowsePanel::onFolderAdded(const QString &folderPath, int index)
     col.model = new ImageListModel(this);
     col.model->setImageLoader(m_imageLoader);
     col.model->setImageMarkManager(m_markManager);
+    col.model->setSshService(m_sshService);
     if (m_fileNameFilterEdit) {
         col.model->setFileNameFilter(m_fileNameFilterEdit->text());
     }
@@ -1016,7 +1029,15 @@ void BrowsePanel::onFolderAdded(const QString &folderPath, int index)
             .arg(browseColor(m_columns.size()).name(QColor::HexRgb)));
     headerLayout->addWidget(colorSwatch, 0, 0, Qt::AlignVCenter);
 
-    const QString displayName = QDir(folderPath).dirName();
+    const QString sshServerName = (SshPath::isSshPath(folderPath) && m_sshService)
+        ? m_sshService->serverDisplayName(SshPath::serverId(folderPath))
+        : QString();
+    const QString displayName = SshPath::isSshPath(folderPath)
+        ? SshPath::displayName(folderPath, sshServerName)
+        : QDir(folderPath).dirName();
+    const QString headerToolTip = SshPath::isSshPath(folderPath)
+        ? SshPath::displayLocation(folderPath, sshServerName)
+        : displayName;
     auto *headerLabel = new ElidingLabel(headerWidget);
     headerLabel->setObjectName(QStringLiteral("compareColumnHeaderLabel"));
     QFont headerFont = headerLabel->font();
@@ -1024,7 +1045,7 @@ void BrowsePanel::onFolderAdded(const QString &folderPath, int index)
     headerFont.setPointSize(12);
     headerLabel->setFont(headerFont);
     headerLabel->setText(displayName);
-    headerLabel->setToolTip(displayName);
+    headerLabel->setToolTip(headerToolTip);
     headerLayout->addWidget(headerLabel, 0, 1);
 
     col.progressLabel = new ElidingLabel(headerWidget);
@@ -2706,6 +2727,13 @@ void BrowsePanel::updateColumnProgressLabel(int columnIndex)
 
     auto &col = m_columns[columnIndex];
     if (!col.progressLabel) {
+        return;
+    }
+
+    if (col.scanFinished && col.model && !col.model->lastScanError().isEmpty()) {
+        const QString errText = tr("读取失败：%1").arg(col.model->lastScanError());
+        col.progressLabel->setText(errText);
+        col.progressLabel->setToolTip(errText);
         return;
     }
 

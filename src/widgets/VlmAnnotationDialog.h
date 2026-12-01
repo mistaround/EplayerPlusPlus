@@ -21,6 +21,7 @@ class QTableWidget;
 class QTableWidgetItem;
 class QTextEdit;
 class ImageMarkManager;
+class SshService;
 
 class VlmAnnotationDialog : public QDialog
 {
@@ -30,7 +31,8 @@ public:
     explicit VlmAnnotationDialog(const QList<VlmAnnotationService::ColumnSnapshot> &columns,
                                  SettingsManager *settingsManager,
                                  ImageMarkManager *markManager,
-                                 QWidget *parent = nullptr);
+                                 QWidget *parent = nullptr,
+                                 SshService *sshService = nullptr);
     ~VlmAnnotationDialog() override;
 
 protected:

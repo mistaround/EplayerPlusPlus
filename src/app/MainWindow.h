@@ -21,6 +21,7 @@ class SettingsManager;
 class CompareSession;
 class ImageLoader;
 class ImageMarkManager;
+class SshService;
 class VlmAnnotationDialog;
 
 /**
@@ -66,6 +67,7 @@ private:
     CompareSession *m_compareSession = nullptr;
     ImageLoader *m_imageLoader = nullptr;
     ImageMarkManager *m_imageMarkManager = nullptr;
+    SshService *m_sshService = nullptr;
 
     // Panels
     FolderPanel *m_folderPanel = nullptr;

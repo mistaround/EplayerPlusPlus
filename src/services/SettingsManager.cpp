@@ -26,6 +26,7 @@ const QString SettingsManager::kVlmRememberApiKeyKey = QStringLiteral("vlm/remem
 const QString SettingsManager::kVlmApiKeyKey = QStringLiteral("vlm/api_key");
 const QString SettingsManager::kVlmProvidersKey = QStringLiteral("vlm/providers");
 const QString SettingsManager::kVlmActiveProviderIdKey = QStringLiteral("vlm/active_provider_id");
+const QString SettingsManager::kSshServersKey = QStringLiteral("ssh/servers");
 
 SettingsManager::SettingsManager(QObject *parent)
     : QObject(parent)
@@ -403,4 +404,83 @@ SettingsManager::VlmProvider SettingsManager::activeVlmProvider() const
         }
     }
     return providers.isEmpty() ? VlmProvider{} : providers.first();
+}
+
+QList<SshServerConfig> SettingsManager::sshServers() const
+{
+    QSettings settings;
+    QList<SshServerConfig> servers;
+    const QByteArray payload = settings.value(kSshServersKey).toByteArray();
+    const QJsonDocument doc = QJsonDocument::fromJson(payload);
+    if (!doc.isArray()) {
+        return servers;
+    }
+
+    const QJsonArray array = doc.array();
+    servers.reserve(array.size());
+    for (const QJsonValue &value : array) {
+        if (!value.isObject()) {
+            continue;
+        }
+        SshServerConfig config = SshServerConfig::fromJson(value.toObject());
+        if (config.isValid()) {
+            servers.append(std::move(config));
+        }
+    }
+    return servers;
+}
+
+void SettingsManager::setSshServers(const QList<SshServerConfig> &servers)
+{
+    QJsonArray array;
+    for (SshServerConfig server : servers) {
+        if (!server.isValid()) {
+            continue;
+        }
+        server.id = server.id.trimmed();
+        if (server.id.isEmpty()) {
+            server.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        }
+        server.name = server.effectiveDisplayName();
+        array.append(server.toJson(true));
+    }
+
+    QSettings settings;
+    settings.setValue(kSshServersKey, QJsonDocument(array).toJson(QJsonDocument::Compact));
+}
+
+void SettingsManager::addOrUpdateSshServer(const SshServerConfig &server)
+{
+    if (!server.isValid()) {
+        return;
+    }
+    QList<SshServerConfig> servers = sshServers();
+    bool updated = false;
+    for (SshServerConfig &existing : servers) {
+        if (!server.id.isEmpty() && existing.id == server.id) {
+            existing = server;
+            updated = true;
+            break;
+        }
+    }
+    if (!updated) {
+        servers.append(server);
+    }
+    setSshServers(servers);
+}
+
+void SettingsManager::removeSshServer(const QString &serverId)
+{
+    QList<SshServerConfig> servers = sshServers();
+    servers.erase(
+        std::remove_if(servers.begin(), servers.end(),
+                       [&serverId](const SshServerConfig &s) { return s.id == serverId; }),
+        servers.end());
+    setSshServers(servers);
+}
+
+void SettingsManager::clearSshServers()
+{
+    QSettings settings;
+    settings.remove(kSshServersKey);
 }

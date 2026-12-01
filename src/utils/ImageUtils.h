@@ -1,6 +1,7 @@
 #ifndef IMAGEUTILS_H
 #define IMAGEUTILS_H
 
+#include <QByteArray>
 #include <QImage>
 #include <QPixmap>
 #include <QString>
@@ -40,6 +41,20 @@ QImage generateThumbnail(const QImage &image,
                          bool ignoreColorProfile = false);
 
 /**
+ * @brief Generate a thumbnail directly from encoded image bytes in memory.
+ */
+QImage generateThumbnailFromData(const QByteArray &imageData,
+                                 const QSize &thumbnailSize = QSize(200, 200),
+                                 Qt::TransformationMode transformMode = Qt::SmoothTransformation,
+                                 bool ignoreColorProfile = false);
+
+/**
+ * @brief Decode a full-resolution QImage from encoded image bytes in memory.
+ */
+QImage decodeImageFromData(const QByteArray &imageData,
+                           bool ignoreColorProfile = false);
+
+/**
  * @brief Strip the embedded color-profile tag from an image in place.
  *
  * Clears QImage::colorSpace() so the image is treated as untagged sRGB-like
@@ -69,6 +84,22 @@ bool isValidImage(const QString &filePath);
  * @return Image size, or invalid QSize if the file cannot be read.
  */
 QSize getImageSize(const QString &filePath);
+
+/**
+ * @brief Normalize a rotation angle in degrees to one of {0, 90, 180, 270}.
+ *
+ * Non-multiples of 90 are rounded to the nearest right angle.
+ */
+int normalizeRotationDegrees(int degrees);
+
+/**
+ * @brief Rotate an image clockwise by a multiple of 90 degrees (0, 90, 180, 270).
+ *
+ * Negative angles rotate counter-clockwise (e.g. -90 == 270). Returns the input
+ * image unchanged when the normalized angle is 0 or the image is null, and
+ * preserves embedded color space metadata.
+ */
+QImage rotateByRightAngle(const QImage &image, int degrees);
 
 } // namespace ImageUtils
 

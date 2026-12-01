@@ -1097,7 +1097,7 @@ void tst_BrowsePanel::scrollableColumn_keepsHeaderControlsVisible()
     QList<QListView *> views;
     QTRY_VERIFY_WITH_TIMEOUT((views = sortedViews(panel), views.size() == 1), 5000);
     waitForRows(views[0], 20);
-    QVERIFY(views[0]->verticalScrollBar()->maximum() > 0);
+    QTRY_VERIFY_WITH_TIMEOUT(views[0]->verticalScrollBar()->maximum() > 0, 2000);
 
     auto *closeButton = panel.findChild<QPushButton *>("compareColumnCloseButton");
     QVERIFY(closeButton != nullptr);

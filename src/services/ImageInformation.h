@@ -1,6 +1,7 @@
 #ifndef IMAGEINFORMATION_H
 #define IMAGEINFORMATION_H
 
+#include <QByteArray>
 #include <QImage>
 #include <QStringList>
 
@@ -13,5 +14,6 @@ struct ImageInformation
 };
 
 ImageInformation readImageInformation(const QString &path, const QImage &image);
+ImageInformation readImageInformationFromData(const QByteArray &rawBytes, const QImage &image);
 
 #endif

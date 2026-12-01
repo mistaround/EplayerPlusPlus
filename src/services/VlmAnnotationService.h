@@ -92,6 +92,9 @@ public:
     explicit VlmAnnotationService(QObject *parent = nullptr);
     ~VlmAnnotationService() override;
 
+    void setSshService(class SshService *sshService);
+    void setSshBackend(std::shared_ptr<class SshBackend> sshBackend);
+
     bool isRunning() const;
     void start(const ApiConfig &config, const QList<Task> &tasks);
     void cancel();
@@ -159,13 +162,15 @@ private:
         const QList<Task> &tasks,
         QString *error,
         PayloadFormat format,
-        const std::shared_ptr<std::atomic_bool> &cancelFlag);
+        const std::shared_ptr<std::atomic_bool> &cancelFlag,
+        const std::shared_ptr<class SshBackend> &sshBackend = {});
     static QString imageToDataUrlImpl(
         const QString &imagePath,
         int maxLongSide,
         int jpegQuality,
         QString *error,
-        const std::shared_ptr<std::atomic_bool> &cancelFlag);
+        const std::shared_ptr<std::atomic_bool> &cancelFlag,
+        const std::shared_ptr<class SshBackend> &sshBackend = {});
     static QString builtInFormatPrompt();
     static QString extractJsonObjectText(const QString &content);
     static int findMatchIndex(const ColumnSnapshot &column,
@@ -181,6 +186,7 @@ private:
     QHash<quint64, QFutureWatcherBase *> m_payloadWatchers;
     QHash<QNetworkReply *, quint64> m_currentReplies;
     std::shared_ptr<std::atomic_bool> m_payloadCancelFlag;
+    std::shared_ptr<class SshBackend> m_sshBackend;
     ApiConfig m_config;
     QList<Task> m_tasks;
     int m_nextIndex = 0;

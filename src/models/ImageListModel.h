@@ -174,6 +174,9 @@ public:
      * @brief Set the shared ImageLoader instance.
      */
     void setImageLoader(ImageLoader *loader);
+    void setSshService(class SshService *sshService);
+    void setSshBackend(std::shared_ptr<class SshBackend> sshBackend);
+    QString lastScanError() const { return m_lastScanError; }
 
     /**
      * @brief Drop model-owned thumbnail pixels and completion state.
@@ -231,6 +234,7 @@ signals:
      */
     void selectionChanged();
     void scanProgressChanged(int discoveredCount, bool finished);
+    void scanFailed(const QString &errorMessage);
 
 private slots:
     void onThumbnailReady(const QString &imagePath,
@@ -255,6 +259,7 @@ private:
         // directory listing in the future's result store.
         std::shared_ptr<QVector<FileUtils::ScannedImage>> batch;
         FileUtils::ScanProgress progress;
+        QString errorMessage;
     };
 
     void startScan(const QString &path);
@@ -326,6 +331,8 @@ private:
     // to ImageLoader so the decode worker can skip a redundant stat() per thumbnail.
     QHash<QString, QDateTime> m_sourceModifiedUtc;
     ImageLoader *m_imageLoader = nullptr;
+    std::shared_ptr<class SshBackend> m_sshBackend;
+    QString m_lastScanError;
     bool m_thumbnailDeliveryEnabled = true;
     ImageMarkManager *m_markManager = nullptr;
     std::shared_ptr<FileUtils::ScanCancelToken> m_scanCancelToken;

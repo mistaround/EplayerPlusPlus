@@ -1,35 +1,67 @@
 #include "FolderPanel.h"
+
 #include "models/FolderModel.h"
 #include "services/SettingsManager.h"
+#include "services/SshService.h"
 #include "styles/FluentStyle.h"
+#include "widgets/SshServerDialog.h"
 
-#include <QTreeView>
-#include <QToolBar>
-#include <QVBoxLayout>
-#include <QFileDialog>
-#include <QMenu>
-#include <QAction>
 #include <QAbstractItemModel>
-#include <QMessageBox>
-#include <QLabel>
-#include <QLineEdit>
+#include <QAction>
 #include <QClipboard>
 #include <QDir>
+#include <QFileDialog>
 #include <QGuiApplication>
+#include <QHBoxLayout>
+#include <QInputDialog>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMenu>
+#include <QMessageBox>
 #include <QSizePolicy>
+#include <QToolBar>
+#include <QToolButton>
+#include <QTreeView>
+#include <QVBoxLayout>
 
-FolderPanel::FolderPanel(SettingsManager *settingsManager, QWidget *parent)
+FolderPanel::FolderPanel(SettingsManager *settingsManager,
+                         QWidget *parent,
+                         SshService *sshService)
     : QWidget(parent)
     , m_settingsManager(settingsManager)
+    , m_sshService(sshService)
 {
     m_folderModel = new FolderModel(this);
 
     setupUi();
     setupConnections();
     restoreFolderList();
+    if (m_sshService) {
+        connectSshService();
+        restoreSshServers();
+    }
 }
 
 FolderPanel::~FolderPanel() = default;
+
+void FolderPanel::setSshService(SshService *sshService)
+{
+    if (m_sshService == sshService) {
+        return;
+    }
+    if (m_sshService) {
+        disconnect(m_sshService, nullptr, this, nullptr);
+    }
+    m_sshService = sshService;
+    m_folderModel->setSshService(m_sshService);
+    if (m_sshService) {
+        connectSshService();
+        restoreSshServers();
+    } else {
+        m_folderModel->setSshServers({});
+        syncRootList();
+    }
+}
 
 void FolderPanel::setupUi()
 {
@@ -48,6 +80,9 @@ void FolderPanel::setupUi()
         "QTreeView#folderTreeView::item:selected { background-color: palette(midlight); color: palette(window-text); }"
         "QLineEdit#folderPathInput { background-color: palette(alternate-base); border: 1px solid palette(mid); border-radius: 6px; padding: 5px 8px; color: palette(window-text); }"
         "QLineEdit#folderPathInput:focus { background-color: palette(base); border-color: #0078D4; }"
+        "QToolButton#addSshServerButton { background-color: palette(alternate-base); border: 1px solid palette(mid); border-radius: 6px; padding: 4px 8px; color: palette(window-text); font-size: 12px; }"
+        "QToolButton#addSshServerButton:hover { background-color: palette(light); border-color: #0078D4; }"
+        "QToolButton#addSshServerButton:pressed { background-color: palette(midlight); }"
         "QLabel#folderStatusLabel { color: palette(button-text); font-size: 11px; border: none; background: transparent; }");
 
     // ---- Toolbar retained for command actions, hidden visually in the new shell ----
@@ -63,6 +98,10 @@ void FolderPanel::setupUi()
         FluentStyle::icon(FluentStyle::Icon::FolderAdd), tr("添加"));
     addAction->setToolTip(tr("Add a folder to the list"));
 
+    QAction *addSshAction = m_toolBar->addAction(
+        FluentStyle::icon(FluentStyle::Icon::ServerAdd), tr("添加 SSH"));
+    addSshAction->setToolTip(tr("添加 SSH 服务器（手动输入或从 SSH Config 导入）"));
+
     m_toolBar->addSeparator();
 
     QAction *refreshAction = m_toolBar->addAction(
@@ -74,17 +113,35 @@ void FolderPanel::setupUi()
     clearAction->setToolTip(tr("Remove all folders"));
 
     connect(addAction, &QAction::triggered, this, &FolderPanel::addFolderViaDialog);
+    connect(addSshAction, &QAction::triggered, this, &FolderPanel::addSshServerViaDialog);
     connect(refreshAction, &QAction::triggered, this, &FolderPanel::refreshFolders);
     connect(clearAction, &QAction::triggered, this, &FolderPanel::clearFolders);
 
-    // ---- Path Input ----
+    // ---- Path Input + Quick SSH Button ----
+    auto *inputRow = new QHBoxLayout();
+    inputRow->setContentsMargins(0, 0, 0, 0);
+    inputRow->setSpacing(6);
+
     m_pathInput = new QLineEdit(this);
     m_pathInput->setObjectName(QStringLiteral("folderPathInput"));
-    m_pathInput->setPlaceholderText(tr("输入文件夹路径后按 Enter"));
+    m_pathInput->setPlaceholderText(tr("输入本地路径或 ssh://服务器/目录 后按 Enter"));
     m_pathInput->setClearButtonEnabled(true);
     m_pathInput->setMinimumHeight(30);
     m_pathInput->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    layout->addWidget(m_pathInput);
+    inputRow->addWidget(m_pathInput, 1);
+
+    m_addSshButton = new QToolButton(this);
+    m_addSshButton->setObjectName(QStringLiteral("addSshServerButton"));
+    m_addSshButton->setIcon(FluentStyle::icon(FluentStyle::Icon::ServerAdd));
+    m_addSshButton->setIconSize(QSize(15, 15));
+    m_addSshButton->setText(tr("SSH"));
+    m_addSshButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    m_addSshButton->setToolTip(tr("添加 SSH 服务器（支持手动输入或从 SSH Config 导入）"));
+    m_addSshButton->setMinimumHeight(30);
+    m_addSshButton->setCursor(Qt::PointingHandCursor);
+    inputRow->addWidget(m_addSshButton);
+
+    layout->addLayout(inputRow);
 
     // ---- Tree View ----
     m_treeView = new QTreeView(this);
@@ -120,8 +177,57 @@ void FolderPanel::setupConnections()
     connect(m_folderModel, &QAbstractItemModel::modelReset,
             this, &FolderPanel::syncRootList);
 
+    connect(m_folderModel, &FolderModel::fetchStarted,
+            this, [this](const QModelIndex &index) {
+        if (m_statusLabel && m_folderModel->isSshItem(index)) {
+            m_statusLabel->setText(tr("● 正在连接并读取远程目录…"));
+            m_statusLabel->setToolTip(QString());
+        }
+    });
+    connect(m_folderModel, &FolderModel::fetchFinished,
+            this, [this](const QModelIndex &index) {
+        if (m_folderModel->lastError(index).isEmpty()) {
+            syncRootList();
+        }
+    });
+    connect(m_folderModel, &FolderModel::fetchFailed,
+            this, [this](const QModelIndex &index, const QString &errorMessage) {
+        if (m_treeView && index.isValid()) {
+            m_treeView->collapse(index);
+        }
+        if (m_statusLabel) {
+            m_statusLabel->setText(tr("⚠ %1").arg(errorMessage));
+            m_statusLabel->setToolTip(errorMessage);
+        }
+    });
+
     connect(m_pathInput, &QLineEdit::returnPressed,
             this, &FolderPanel::onPathSubmitted);
+    connect(m_addSshButton, &QToolButton::clicked,
+            this, &FolderPanel::addSshServerViaDialog);
+}
+
+void FolderPanel::connectSshService()
+{
+    if (!m_sshService) {
+        return;
+    }
+    m_folderModel->setSshService(m_sshService);
+    connect(m_sshService, &SshService::serverAdded,
+            this, [this](const SshServerConfig &config) {
+        m_folderModel->addSshServer(config);
+        syncRootList();
+    });
+    connect(m_sshService, &SshService::serverUpdated,
+            this, [this](const SshServerConfig &config) {
+        m_folderModel->updateSshServer(config);
+        syncRootList();
+    });
+    connect(m_sshService, &SshService::serverRemoved,
+            this, [this](const QString &serverId) {
+        m_folderModel->removeSshServer(serverId);
+        syncRootList();
+    });
 }
 
 void FolderPanel::addFolderViaDialog()
@@ -143,6 +249,112 @@ void FolderPanel::addFolderViaDialog()
     }
 }
 
+void FolderPanel::addSshServerViaDialog()
+{
+    openSshServerDialog(static_cast<int>(SshServerDialog::ManualTab));
+}
+
+void FolderPanel::importSshConfigViaDialog()
+{
+    openSshServerDialog(static_cast<int>(SshServerDialog::ImportTab));
+}
+
+void FolderPanel::openSshServerDialog(int initialTab)
+{
+    SshServerDialog dialog(m_sshService, this,
+                           static_cast<SshServerDialog::TabIndex>(initialTab));
+    if (dialog.exec() != QDialog::Accepted) {
+        return;
+    }
+
+    const QList<SshServerConfig> servers = dialog.resultServers();
+    if (servers.isEmpty()) {
+        return;
+    }
+
+    QList<SshServerConfig> added;
+    if (m_sshService) {
+        added = m_sshService->addServers(servers);
+    } else {
+        for (const SshServerConfig &cfg : servers) {
+            if (m_folderModel->addSshServer(cfg)) {
+                added.append(cfg);
+            }
+        }
+        syncRootList();
+    }
+
+    // Auto-expand when adding a single server so the user immediately browses its directories.
+    if (added.size() == 1 && m_treeView) {
+        const QModelIndex idx = m_folderModel->indexForSshServer(added.first().id);
+        if (idx.isValid()) {
+            m_treeView->setCurrentIndex(idx);
+            m_treeView->expand(idx);
+        }
+    }
+}
+
+void FolderPanel::editSshServerViaDialog(const QString &serverId)
+{
+    if (!m_sshService || serverId.isEmpty()) {
+        return;
+    }
+
+    SshServerConfig existing;
+    if (!m_sshService->findServer(serverId, &existing)) {
+        return;
+    }
+
+    SshServerDialog dialog(m_sshService, existing, this);
+    if (dialog.exec() != QDialog::Accepted) {
+        return;
+    }
+
+    const QList<SshServerConfig> results = dialog.resultServers();
+    if (!results.isEmpty()) {
+        m_sshService->updateServer(results.first());
+    }
+}
+
+void FolderPanel::openRemoteDirectoryForServer(const QString &serverId)
+{
+    if (!m_sshService || serverId.isEmpty()) {
+        return;
+    }
+
+    SshServerConfig cfg;
+    if (!m_sshService->findServer(serverId, &cfg)) {
+        return;
+    }
+
+    const QModelIndex serverIdx = m_folderModel->indexForSshServer(serverId);
+    const QString currentRemote = serverIdx.isValid()
+        ? SshPath::remotePath(m_folderModel->filePath(serverIdx))
+        : cfg.normalizedInitialPath();
+
+    bool ok = false;
+    const QString entered = QInputDialog::getText(
+        this,
+        tr("打开远程目录"),
+        tr("请输入服务器“%1”上的目录路径（如 ~、/ 或 /data/images）：")
+            .arg(cfg.effectiveDisplayName()),
+        QLineEdit::Normal,
+        currentRemote,
+        &ok);
+    if (!ok || entered.trimmed().isEmpty()) {
+        return;
+    }
+
+    cfg.initialPath = SshPath::normalizeRemotePath(entered);
+    if (m_sshService->updateServer(cfg)) {
+        const QModelIndex updatedIdx = m_folderModel->indexForSshServer(serverId);
+        if (updatedIdx.isValid() && m_treeView) {
+            m_treeView->setCurrentIndex(updatedIdx);
+            m_treeView->expand(updatedIdx);
+        }
+    }
+}
+
 void FolderPanel::refreshFolders()
 {
     m_folderModel->refreshAll();
@@ -156,6 +368,25 @@ void FolderPanel::onPathSubmitted()
 
     const QString inputPath = m_pathInput->text().trimmed();
     if (inputPath.isEmpty()) {
+        return;
+    }
+
+    if (SshPath::isSshPath(inputPath)) {
+        const SshPath::Parsed parsed = SshPath::parse(inputPath);
+        if (parsed.valid && m_sshService) {
+            SshServerConfig cfg;
+            if (m_sshService->findServerByNameOrHost(parsed.serverId, &cfg)) {
+                const QString canonical = SshPath::make(cfg.id, parsed.remotePath);
+                if (m_folderModel->addSshFolder(canonical)) {
+                    syncRootList();
+                    m_pathInput->clear();
+                }
+                return;
+            }
+        }
+        if (m_statusLabel) {
+            m_statusLabel->setText(tr("⚠ 未找到匹配的 SSH 服务器，请先点击 SSH 按钮添加"));
+        }
         return;
     }
 
@@ -182,6 +413,9 @@ void FolderPanel::clearFolders()
 
     if (reply == QMessageBox::Yes) {
         m_folderModel->clearAll();
+        if (m_sshService) {
+            m_sshService->clearServers();
+        }
         saveFolderList();
         syncRootList();
     }
@@ -189,17 +423,30 @@ void FolderPanel::clearFolders()
 
 void FolderPanel::onContextMenu(const QPoint &pos)
 {
-    QModelIndex index = m_treeView->indexAt(pos);
+    const QModelIndex index = m_treeView->indexAt(pos);
+    QMenu contextMenu(this);
+
     if (!index.isValid()) {
+        QAction *addLocalAction = contextMenu.addAction(tr("添加本地文件夹…"));
+        connect(addLocalAction, &QAction::triggered, this, &FolderPanel::addFolderViaDialog);
+
+        QAction *addSshAction = contextMenu.addAction(tr("添加 SSH 服务器…"));
+        connect(addSshAction, &QAction::triggered, this, &FolderPanel::addSshServerViaDialog);
+
+        QAction *importSshAction = contextMenu.addAction(tr("从 SSH Config 导入…"));
+        connect(importSshAction, &QAction::triggered, this, &FolderPanel::importSshConfigViaDialog);
+
+        contextMenu.exec(m_treeView->viewport()->mapToGlobal(pos));
         return;
     }
 
-    QString path = m_folderModel->filePath(index);
-    bool isRoot = m_folderModel->isRootFolder(index);
+    const QString path = m_folderModel->filePath(index);
+    const bool isRoot = m_folderModel->isRootFolder(index);
+    const bool isSsh = m_folderModel->isSshItem(index);
+    const bool isSshServerRoot = m_folderModel->isSshServerRoot(index);
+    const QString serverId = m_folderModel->sshServerId(index);
 
-    QMenu contextMenu(this);
-
-    // "Add to Compare" — available for any folder
+    // "Add to Compare" — available for any local or SSH folder
     QAction *addToCompareAction = contextMenu.addAction(tr("Add to Compare"));
     connect(addToCompareAction, &QAction::triggered, this, [this, path]() {
         emit addToCompareRequested(path);
@@ -215,30 +462,68 @@ void FolderPanel::onContextMenu(const QPoint &pos)
     QAction *copyPathAction = contextMenu.addAction(tr("复制路径"));
     copyPathAction->setObjectName(QStringLiteral("copyFolderPathAction"));
     copyPathAction->setEnabled(!path.isEmpty());
-    connect(copyPathAction, &QAction::triggered, this, [path]() {
-        if (path.isEmpty()) {
+    const QString copyText = isSsh
+        ? SshPath::displayLocation(path, m_sshService ? m_sshService->serverDisplayName(serverId) : QString())
+        : QDir::toNativeSeparators(path);
+    connect(copyPathAction, &QAction::triggered, this, [copyText]() {
+        if (copyText.isEmpty()) {
             return;
         }
         if (QClipboard *clipboard = QGuiApplication::clipboard()) {
-            clipboard->setText(QDir::toNativeSeparators(path));
+            clipboard->setText(copyText);
         }
     });
+
+    if (isSshServerRoot && m_sshService) {
+        contextMenu.addSeparator();
+
+        QAction *jumpDirAction = contextMenu.addAction(tr("打开指定远程目录…"));
+        connect(jumpDirAction, &QAction::triggered, this, [this, serverId]() {
+            openRemoteDirectoryForServer(serverId);
+        });
+
+        QAction *editServerAction = contextMenu.addAction(tr("编辑 SSH 服务器…"));
+        connect(editServerAction, &QAction::triggered, this, [this, serverId]() {
+            editSshServerViaDialog(serverId);
+        });
+
+        QAction *disconnectAction = contextMenu.addAction(tr("断开连接"));
+        connect(disconnectAction, &QAction::triggered, this, [this, serverId, index]() {
+            if (m_sshService) {
+                m_sshService->disconnectServer(serverId);
+            }
+            if (m_treeView && index.isValid()) {
+                m_treeView->collapse(index);
+            }
+            m_folderModel->refreshFolder(index);
+            syncRootList();
+        });
+    }
 
     contextMenu.addSeparator();
 
     // "Refresh" — available for any folder
     QAction *refreshAction = contextMenu.addAction(tr("Refresh"));
     connect(refreshAction, &QAction::triggered, this, [this, index]() {
+        const bool wasExpanded = m_treeView && m_treeView->isExpanded(index);
         m_folderModel->refreshFolder(index);
+        if (wasExpanded && m_treeView) {
+            m_treeView->expand(index);
+            m_folderModel->fetchMore(index);
+        }
     });
 
-    // "Delete" — only for root folders
+    // "Delete" — only for root items
     if (isRoot) {
         QAction *deleteAction = contextMenu.addAction(tr("Delete"));
-        connect(deleteAction, &QAction::triggered, this, [this, index]() {
-            m_folderModel->removeFolder(index);
-            saveFolderList();
-            syncRootList();
+        connect(deleteAction, &QAction::triggered, this, [this, index, isSshServerRoot, serverId]() {
+            if (isSshServerRoot && m_sshService) {
+                m_sshService->removeServer(serverId);
+            } else {
+                m_folderModel->removeFolder(index);
+                saveFolderList();
+                syncRootList();
+            }
         });
     }
 
@@ -248,7 +533,7 @@ void FolderPanel::onContextMenu(const QPoint &pos)
 void FolderPanel::saveFolderList()
 {
     if (m_settingsManager) {
-        m_settingsManager->saveFolderList(m_folderModel->rootFolderPaths());
+        m_settingsManager->saveFolderList(m_folderModel->localRootFolderPaths());
     }
 }
 
@@ -261,12 +546,27 @@ void FolderPanel::restoreFolderList()
     }
 }
 
+void FolderPanel::restoreSshServers()
+{
+    if (m_sshService) {
+        m_folderModel->setSshServers(m_sshService->servers());
+        syncRootList();
+    }
+}
+
 void FolderPanel::syncRootList()
 {
     if (!m_statusLabel) {
         return;
     }
 
-    const QStringList roots = m_folderModel->rootFolderPaths();
-    m_statusLabel->setText(tr("● 已选 %1 个文件夹").arg(roots.size()));
+    const int localCount = m_folderModel->localRootFolderPaths().size();
+    const int sshCount = m_folderModel->sshServerRootCount();
+    m_statusLabel->setToolTip(QString());
+    if (sshCount > 0) {
+        m_statusLabel->setText(
+            tr("● 已选 %1 个文件夹 · %2 个 SSH 服务器").arg(localCount).arg(sshCount));
+    } else {
+        m_statusLabel->setText(tr("● 已选 %1 个文件夹").arg(localCount));
+    }
 }

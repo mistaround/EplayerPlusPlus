@@ -1,21 +1,28 @@
 #ifndef FOLDERMODEL_H
 #define FOLDERMODEL_H
 
+#include "utils/SshTypes.h"
+
 #include <QAbstractItemModel>
-#include <QFileIconProvider>
-#include <QStringList>
 #include <QDir>
+#include <QFileIconProvider>
 #include <QFutureWatcher>
+#include <QList>
 #include <QMap>
 #include <QSet>
+#include <QStringList>
+
+#include <memory>
+
+class SshBackend;
+class SshService;
 
 /**
- * @brief Tree model for managing user-added folders and their subdirectories.
+ * @brief Tree model for managing user-added local folders and SSH servers/directories.
  *
- * Top-level items are user-added root folders. Expanding a folder lazily
- * loads its immediate subdirectories. This model does NOT use QFileSystemModel
- * because we only want to show user-selected roots and their children, not
- * the entire filesystem.
+ * Top-level items are user-added local root folders and configured SSH servers.
+ * Expanding any folder lazily loads its immediate subdirectories in a background
+ * thread (via FileUtils for local folders or SshBackend/SFTP for SSH servers).
  */
 class FolderModel : public QAbstractItemModel
 {
@@ -24,11 +31,18 @@ class FolderModel : public QAbstractItemModel
 public:
     enum Roles {
         PathRole = Qt::UserRole + 1,
-        IsRootRole
+        IsRootRole,
+        IsSshRole,
+        IsSshServerRootRole,
+        ServerIdRole,
+        LastErrorRole
     };
 
     explicit FolderModel(QObject *parent = nullptr);
     ~FolderModel() override;
+
+    void setSshService(SshService *sshService);
+    void setSshBackend(std::shared_ptr<SshBackend> sshBackend);
 
     // ---- QAbstractItemModel interface ----
     QModelIndex index(int row, int column, const QModelIndex &parent = QModelIndex()) const override;
@@ -40,18 +54,18 @@ public:
     bool canFetchMore(const QModelIndex &parent) const override;
     void fetchMore(const QModelIndex &parent) override;
 
-    // ---- Folder management API ----
+    // ---- Local folder management API ----
 
     /**
-     * @brief Add a root folder to the model.
+     * @brief Add a local root folder to the model.
      * @param path Absolute path to the folder.
      * @return true if added successfully, false if already exists or invalid.
      */
     bool addFolder(const QString &path);
 
     /**
-     * @brief Remove a root folder from the model.
-     * @param index Model index of the folder to remove (must be a root item).
+     * @brief Remove a root folder or SSH server from the model.
+     * @param index Model index of the root item to remove.
      * @return true if removed successfully.
      */
     bool removeFolder(const QModelIndex &index);
@@ -68,59 +82,98 @@ public:
     void refreshAll();
 
     /**
-     * @brief Remove all root folders.
+     * @brief Remove all root items (local folders and SSH roots).
      */
     void clearAll();
 
     /**
-     * @brief Get the absolute path for a given model index.
-     * @param index Model index.
-     * @return Absolute path, or empty string if invalid.
+     * @brief Remove only local root folders, preserving SSH server entries.
+     */
+    void clearLocalFolders();
+
+    // ---- SSH server / remote directory API ----
+
+    bool addSshServer(const SshServerConfig &config);
+    bool updateSshServer(const SshServerConfig &config);
+    bool removeSshServer(const QString &serverId);
+    void setSshServers(const QList<SshServerConfig> &servers);
+    bool addSshFolder(const QString &sshPath, const QString &displayLabel = QString());
+
+    /**
+     * @brief Get the absolute local path or virtual `ssh://` path for a model index.
      */
     QString filePath(const QModelIndex &index) const;
 
     /**
-     * @brief Check if the given index is a root-level folder.
-     * @param index Model index.
-     * @return true if the index represents a user-added root folder.
+     * @brief Check if the given index is a root-level item.
      */
     bool isRootFolder(const QModelIndex &index) const;
 
+    bool isSshItem(const QModelIndex &index) const;
+    bool isSshServerRoot(const QModelIndex &index) const;
+    QString sshServerId(const QModelIndex &index) const;
+    QString lastError(const QModelIndex &index) const;
+    QModelIndex indexForSshServer(const QString &serverId) const;
+
     /**
-     * @brief Get the list of all root folder paths.
-     * @return List of absolute paths.
+     * @brief Get the list of all root paths (local folders + SSH roots).
      */
     QStringList rootFolderPaths() const;
 
     /**
-     * @brief Set root folders from a list (used for restoring from settings).
-     * @param paths List of folder paths.
+     * @brief Get only local root folder paths (for persisting local folders).
+     */
+    QStringList localRootFolderPaths() const;
+
+    int sshServerRootCount() const;
+
+    /**
+     * @brief Set local root folders from a list (used for restoring from settings).
+     * Preserves any existing SSH server roots.
      */
     void setRootFolders(const QStringList &paths);
 
 signals:
     /**
      * @brief Emitted when a folder is requested to be added to comparison.
-     * @param path Absolute path of the folder.
+     * @param path Absolute local path or virtual ssh:// path of the folder.
      */
     void addToCompareRequested(const QString &path);
 
     /**
      * @brief Emitted when async fetch starts for a folder.
-     * @param index Model index of the folder being fetched.
      */
     void fetchStarted(const QModelIndex &index);
 
     /**
      * @brief Emitted when async fetch completes for a folder.
-     * @param index Model index of the folder that was fetched.
      */
     void fetchFinished(const QModelIndex &index);
 
+    /**
+     * @brief Emitted when an async remote fetch fails with an error message.
+     */
+    void fetchFailed(const QModelIndex &index, const QString &errorMessage);
+
 private:
-    struct FolderNode {
-        QString path;           // Absolute path
-        QString displayName;    // Folder name for display
+    struct FetchResult
+    {
+        QStringList subdirs;
+        QString resolvedPath;
+        QString error;
+        bool ok = true;
+    };
+
+    struct FolderNode
+    {
+        QString path;           // Local absolute path or ssh://<serverId>/<remotePath>
+        QString displayName;    // Display label
+        QString serverId;       // Non-empty for SSH items
+        QString serverLabel;    // Server display name for SSH server roots
+        QString serverSummary;  // e.g., user@host:port for tooltip
+        QString lastError;      // Last remote fetch error (if any)
+        bool isSsh = false;
+        bool isSshServerRoot = false;
         FolderNode *parent = nullptr;
         int rowInParent = -1;
         quint64 generation = 0;
@@ -134,6 +187,7 @@ private:
     QList<FolderNode *> m_rootNodes;
     QSet<FolderNode *> m_liveNodes;
     QFileIconProvider m_iconProvider;
+    std::shared_ptr<SshBackend> m_sshBackend;
 
     FolderNode *nodeFromIndex(const QModelIndex &index) const;
     QModelIndex indexFromNode(FolderNode *node) const;
@@ -141,16 +195,13 @@ private:
     void clearChildren(FolderNode *node);
     void unregisterSubtree(FolderNode *node);
 
-    void onFetchFinished(FolderNode *node, quint64 generation,
-                         const QStringList &subdirs);
+    void onFetchFinished(FolderNode *node, quint64 generation, const FetchResult &result);
     void cancelAllWatchers();
-    // Cancel and detach the in-flight fetch watchers for `node` and every
-    // descendant, so deleting that subtree can't leave a watcher whose
-    // finished-slot still references a freed (or address-reused) node.
     void cancelWatchersForSubtree(FolderNode *node);
+    void reindexRoots();
+    static QString formatSshServerRootLabel(const QString &serverLabel, const QString &remotePath);
 
-    // Track active async watchers to prevent leaks and allow cancellation
-    QMap<FolderNode *, QFutureWatcher<QStringList> *> m_activeWatchers;
+    QMap<FolderNode *, QFutureWatcher<FetchResult> *> m_activeWatchers;
     quint64 m_nextNodeGeneration = 1;
 };
 

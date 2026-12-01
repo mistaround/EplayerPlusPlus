@@ -39,6 +39,11 @@ add_unit_test(tst_MainWindow tst_MainWindow.cpp)
 add_unit_test(tst_SettingsDialog tst_SettingsDialog.cpp)
 add_unit_test(tst_VlmAnnotationDialog tst_VlmAnnotationDialog.cpp)
 add_unit_test(tst_VlmProviderSettingsDialog tst_VlmProviderSettingsDialog.cpp)
+add_unit_test(tst_SshTypes tst_SshTypes.cpp)
+add_unit_test(tst_SshConfigParser tst_SshConfigParser.cpp)
+add_unit_test(tst_SftpProtocol tst_SftpProtocol.cpp)
+add_unit_test(tst_SshService tst_SshService.cpp)
+add_unit_test(tst_SshServerDialog tst_SshServerDialog.cpp)
 
 # ---- Benchmark (not registered with CTest, run manually) ----
 add_executable(bench_ThumbnailPerf bench_ThumbnailPerf.cpp)

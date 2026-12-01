@@ -219,6 +219,68 @@ public:
             painter->drawEllipse(QPointF(12.6, 8.0), 1.35, 1.35);
             break;
         }
+        case Icon::Server: {
+            // Two-tier Fluent server rack with status indicator dots.
+            painter->drawRoundedRect(QRectF(2.2, 2.6, 11.6, 4.6), 1.4, 1.4);
+            painter->drawRoundedRect(QRectF(2.2, 8.8, 11.6, 4.6), 1.4, 1.4);
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(accent);
+            painter->drawEllipse(QPointF(4.6, 4.9), 0.9, 0.9);
+            painter->drawEllipse(QPointF(4.6, 11.1), 0.9, 0.9);
+            painter->setPen(QPen(ink, 1.2, Qt::SolidLine, Qt::RoundCap));
+            painter->drawLine(QPointF(7.2, 4.9), QPointF(11.6, 4.9));
+            painter->drawLine(QPointF(7.2, 11.1), QPointF(11.6, 11.1));
+            break;
+        }
+        case Icon::ServerAdd: {
+            // Server rack outline with brand-accent '+' badge matching FolderAdd.
+            painter->drawRoundedRect(QRectF(2.0, 2.4, 11.4, 4.4), 1.3, 1.3);
+            QPainterPath bottomUnit;
+            bottomUnit.moveTo(8.2, 13.0);
+            bottomUnit.lineTo(3.3, 13.0);
+            bottomUnit.quadTo(2.0, 13.0, 2.0, 11.7);
+            bottomUnit.lineTo(2.0, 9.8);
+            bottomUnit.quadTo(2.0, 8.5, 3.3, 8.5);
+            bottomUnit.lineTo(12.1, 8.5);
+            painter->drawPath(bottomUnit);
+
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(ink);
+            painter->drawEllipse(QPointF(4.3, 4.6), 0.8, 0.8);
+            painter->drawEllipse(QPointF(4.3, 10.8), 0.8, 0.8);
+            painter->setPen(QPen(ink, 1.15, Qt::SolidLine, Qt::RoundCap));
+            painter->drawLine(QPointF(6.8, 4.6), QPointF(11.1, 4.6));
+
+            QPen plusPen(accent, 1.65, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+            painter->setPen(plusPen);
+            painter->drawLine(QPointF(11.8, 9.4), QPointF(11.8, 14.0));
+            painter->drawLine(QPointF(9.5, 11.7), QPointF(14.1, 11.7));
+            break;
+        }
+        case Icon::RotateLeft: {
+            // 285-degree counter-clockwise arc with open arrowhead at top-left.
+            const QRectF arcRect(3.2, 3.6, 9.6, 9.6);
+            painter->drawArc(arcRect, 220 * 16, 285 * 16);
+
+            QPainterPath arrow;
+            arrow.moveTo(4.1, 2.7);
+            arrow.lineTo(4.1, 5.6);
+            arrow.lineTo(7.0, 5.6);
+            painter->drawPath(arrow);
+            break;
+        }
+        case Icon::RotateRight: {
+            // Horizontal mirror of RotateLeft: clockwise arc with open arrowhead at top-right.
+            const QRectF arcRect(3.2, 3.6, 9.6, 9.6);
+            painter->drawArc(arcRect, 35 * 16, 285 * 16);
+
+            QPainterPath arrow;
+            arrow.moveTo(11.9, 2.7);
+            arrow.lineTo(11.9, 5.6);
+            arrow.lineTo(9.0, 5.6);
+            painter->drawPath(arrow);
+            break;
+        }
         }
 
         painter->restore();

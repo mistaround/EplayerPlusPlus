@@ -7,8 +7,11 @@
 #include "services/ImageLoader.h"
 #include "services/ImageMarkManager.h"
 #include "services/SettingsManager.h"
+#include "services/SshService.h"
 #include "styles/FluentStyle.h"
 #include "models/CompareSession.h"
+#include "utils/ImageUtils.h"
+#include "utils/SshTypes.h"
 
 #include <QClipboard>
 #include <QGridLayout>
@@ -78,6 +81,29 @@ QString compareCellContainerStyle(bool current)
         "QWidget#compareCellContainer { background-color: palette(base); "
         "border: 2px solid %1; border-radius: 8px; }")
         .arg(current ? QStringLiteral("#0078D4") : QStringLiteral("transparent"));
+}
+
+QString headerIconButtonStyle()
+{
+    return QStringLiteral(
+        "QPushButton {"
+        "  border: 1px solid transparent;"
+        "  border-radius: 5px;"
+        "  background-color: transparent;"
+        "  color: palette(button-text);"
+        "  font-weight: 600;"
+        "  padding: 0px;"
+        "}"
+        "QPushButton:hover {"
+        "  background-color: palette(alternate-base);"
+        "  border-color: palette(dark);"
+        "  color: palette(window-text);"
+        "}"
+        "QPushButton:pressed {"
+        "  background-color: palette(midlight);"
+        "  border-color: #0078D4;"
+        "  color: palette(link);"
+        "}");
 }
 
 QByteArray encodeFolderOrderDragIndex(int index)
@@ -475,6 +501,17 @@ void ComparePanel::setImageMarkManager(ImageMarkManager *manager)
     }
 }
 
+void ComparePanel::setSshService(SshService *sshService)
+{
+    m_sshService = sshService;
+    const auto backend = m_sshService ? m_sshService->backend() : std::shared_ptr<SshBackend>{};
+    for (auto &cell : m_cells) {
+        if (cell.imageWidget) {
+            cell.imageWidget->setSshBackend(backend);
+        }
+    }
+}
+
 void ComparePanel::setControlsVisible(bool visible)
 {
     if (m_toolBar) {
@@ -536,6 +573,14 @@ void ComparePanel::setImageInformationVisible(bool visible)
     for (const auto &cell : m_cells) {
         cell.imageWidget->setImageInformationVisible(visible);
     }
+}
+
+int ComparePanel::cellRotation(int cellIndex) const
+{
+    if (cellIndex < 0 || cellIndex >= m_cells.size()) {
+        return 0;
+    }
+    return m_cells.at(cellIndex).rotationDegrees;
 }
 
 QImage ComparePanel::buildComparisonImage() const
@@ -1113,6 +1158,7 @@ void ComparePanel::setSelectedImages(const QList<QPair<QString, QString>> &selec
             m_cells[i].imagePath = newImagePath;
             m_cells[i].showingToleranceMap = false;
             m_cells[i].toleranceSourceIndex = -1;
+            resetCellRotation(m_cells[i]);
             loadImage(i);
         } else if (!m_cells[i].hasImage && m_imageLoader) {
             // A repeated activation is a retry gesture after a failed full decode.
@@ -1299,14 +1345,21 @@ ComparePanel::ImageCell ComparePanel::createCell(const QString &folderPath)
     cell.indexBadge->installEventFilter(this);
     identityRow->addWidget(cell.indexBadge, 0, Qt::AlignTop);
 
-    QString folderName = QDir(folderPath).dirName();
+    const QString sshServerName = (SshPath::isSshPath(folderPath) && m_sshService)
+        ? m_sshService->serverDisplayName(SshPath::serverId(folderPath))
+        : QString();
+    QString folderName = SshPath::isSshPath(folderPath)
+        ? SshPath::displayName(folderPath, sshServerName)
+        : QDir(folderPath).dirName();
     cell.headerLabel = new ElidingTwoLineLabel(
         QStringLiteral("%1\n%2").arg(tr("未选择图片"), folderName),
         headerWidget);
     cell.headerLabel->setObjectName(QStringLiteral("compareCellHeaderLabel"));
     cell.headerLabel->setAlignment(Qt::AlignLeft | Qt::AlignTop);
     cell.headerLabel->setMinimumWidth(0);
-    cell.headerLabel->setToolTip(folderName);
+    cell.headerLabel->setToolTip(SshPath::isSshPath(folderPath)
+                                     ? SshPath::displayLocation(folderPath, sshServerName)
+                                     : folderName);
     cell.headerLabel->setStyleSheet(
         "QLabel { background-color: palette(base); color: palette(window-text); "
         "padding: 0px; border: none; font-size: 11px; font-weight: 500; }");
@@ -1315,6 +1368,58 @@ ComparePanel::ImageCell ComparePanel::createCell(const QString &folderPath)
     cell.headerLabel->installEventFilter(this);
     identityRow->addWidget(cell.headerLabel, 1);
 
+    const QString iconButtonStyle = headerIconButtonStyle();
+    QWidget *cellContainer = cell.container;
+
+    auto createRotateButton = [this, headerWidget, cellContainer, &iconButtonStyle](
+                                  const QString &objectName,
+                                  FluentStyle::Icon iconKind,
+                                  const QString &accessibleName,
+                                  const QString &toolTip,
+                                  int deltaDegrees) {
+        auto *button = new QPushButton(headerWidget);
+        button->setObjectName(objectName);
+        button->setIcon(FluentStyle::icon(iconKind));
+        button->setIconSize(QSize(14, 14));
+        button->setFixedSize(24, 24);
+        button->setAccessibleName(accessibleName);
+        button->setToolTip(toolTip);
+        button->setCursor(Qt::PointingHandCursor);
+        button->setStyleSheet(iconButtonStyle);
+        connect(button, &QPushButton::clicked, this, [this, cellContainer, deltaDegrees]() {
+            int cellIndex = -1;
+            for (int i = 0; i < m_cells.size(); ++i) {
+                if (m_cells[i].container == cellContainer) {
+                    cellIndex = i;
+                    break;
+                }
+            }
+            if (cellIndex < 0) {
+                return;
+            }
+            setCurrentCellIndex(cellIndex);
+            if ((QApplication::keyboardModifiers() & Qt::ControlModifier) != 0) {
+                rotateAllCells(deltaDegrees);
+                return;
+            }
+            rotateCell(cellIndex, deltaDegrees);
+        });
+        return button;
+    };
+
+    cell.rotateLeftButton = createRotateButton(
+        QStringLiteral("compareCellRotateLeftButton"),
+        FluentStyle::Icon::RotateLeft,
+        tr("向左旋转 90°"),
+        tr("向左旋转 90°（Ctrl+点击旋转所有网格）"),
+        -90);
+    cell.rotateRightButton = createRotateButton(
+        QStringLiteral("compareCellRotateRightButton"),
+        FluentStyle::Icon::RotateRight,
+        tr("向右旋转 90°"),
+        tr("向右旋转 90°（Ctrl+点击旋转所有网格）"),
+        90);
+
     cell.renameButton = new QPushButton(headerWidget);
     cell.renameButton->setObjectName(QStringLiteral("compareCellRenameButton"));
     cell.renameButton->setIcon(FluentStyle::icon(FluentStyle::Icon::Edit));
@@ -1322,26 +1427,7 @@ ComparePanel::ImageCell ComparePanel::createCell(const QString &folderPath)
     cell.renameButton->setFixedSize(24, 24);
     cell.renameButton->setToolTip(tr("Rename this comparison grid"));
     cell.renameButton->setCursor(Qt::PointingHandCursor);
-    cell.renameButton->setStyleSheet(
-        "QPushButton {"
-        "  border: 1px solid transparent;"
-        "  border-radius: 5px;"
-        "  background-color: transparent;"
-        "  color: palette(button-text);"
-        "  font-weight: 600;"
-        "  padding: 0px;"
-        "}"
-        "QPushButton:hover {"
-        "  background-color: palette(alternate-base);"
-        "  border-color: palette(dark);"
-        "  color: palette(window-text);"
-        "}"
-        "QPushButton:pressed {"
-        "  background-color: palette(midlight);"
-        "  border-color: #0078D4;"
-        "  color: palette(link);"
-        "}");
-    QWidget *cellContainer = cell.container;
+    cell.renameButton->setStyleSheet(iconButtonStyle);
     connect(cell.renameButton, &QPushButton::clicked, this, [this, cellContainer]() {
         for (int i = 0; i < m_cells.size(); ++i) {
             if (m_cells[i].container == cellContainer) {
@@ -1350,7 +1436,14 @@ ComparePanel::ImageCell ComparePanel::createCell(const QString &folderPath)
             }
         }
     });
-    identityRow->addWidget(cell.renameButton, 0, Qt::AlignTop);
+
+    auto *headerActionsLayout = new QHBoxLayout();
+    headerActionsLayout->setContentsMargins(0, 0, 0, 0);
+    headerActionsLayout->setSpacing(2);
+    headerActionsLayout->addWidget(cell.rotateLeftButton, 0, Qt::AlignTop);
+    headerActionsLayout->addWidget(cell.rotateRightButton, 0, Qt::AlignTop);
+    headerActionsLayout->addWidget(cell.renameButton, 0, Qt::AlignTop);
+    identityRow->addLayout(headerActionsLayout, 0);
     headerLayout->addLayout(identityRow);
 
     cell.compareButtonsContainer = new QWidget(headerWidget);
@@ -1386,6 +1479,7 @@ ComparePanel::ImageCell ComparePanel::createCell(const QString &folderPath)
         "QWidget { background-color: palette(alternate-base); border: 1px solid palette(mid); border-radius: 6px; }");
 
     cell.imageWidget = new ZoomableImageWidget(cell.imageContainer);
+    cell.imageWidget->setSshBackend(m_sshService ? m_sshService->backend() : std::shared_ptr<SshBackend>{});
     cell.imageWidget->setMagnifierEnabled(m_magnifierEnabled);
     cell.imageWidget->setMagnifierAnchor(m_magnifierAnchor);
     cell.imageWidget->setMagnifierParameters(m_magnification, m_magnifierSize);
@@ -1963,10 +2057,12 @@ void ComparePanel::loadImage(int cellIndex)
     markResizeWorkStale(cell);
     invalidateResizedCompareImage(cell);
     cell.previewImage = QImage();
+    cell.rotatedPreviewImage = QImage();
     cell.showingPreview = false;
     if (m_imageLoader) {
         cell.originalImage = m_imageLoader->getCachedImage(cell.imagePath);
         if (cell.originalImage.isNull()) {
+            cell.rotatedOriginalImage = QImage();
             const QImage cachedPreview = m_imageLoader->getCachedThumbnail(cell.imagePath);
             if (!cachedPreview.isNull()) {
                 showPreviewImage(cellIndex, cachedPreview, true);
@@ -1989,6 +2085,7 @@ void ComparePanel::loadImage(int cellIndex)
     } else {
         cell.originalImage = QImage(cell.imagePath);
     }
+    updateRotatedImages(cell);
     cell.hasImage = !cell.originalImage.isNull();
     cell.showingPreview = false;
     cell.cachedToleranceImage = QImage();     // Invalidate tolerance cache
@@ -2055,6 +2152,7 @@ void ComparePanel::clearImage(int cellIndex)
     cell.imagePath.clear();
     cell.originalImage = QImage();
     cell.previewImage = QImage();
+    resetCellRotation(cell);
     cell.cachedToleranceImage = QImage();
     cell.cachedToleranceThreshold = -1;
     cell.hasImage = false;
@@ -2096,6 +2194,7 @@ void ComparePanel::showPreviewImage(int cellIndex, const QImage &preview, bool r
     markResizeWorkStale(cell);
     invalidateResizedCompareImage(cell);
     cell.previewImage = preview;
+    updateRotatedImages(cell);
     cell.showingPreview = true;
     ensureResizedCompareImage(cellIndex);
     cell.imageWidget->setImage(imageForCompare(cellIndex), resetView);
@@ -2624,6 +2723,132 @@ void ComparePanel::renameCell(int cellIndex)
     rebuildCompareButtons();
 }
 
+void ComparePanel::rotateCell(int cellIndex, int deltaDegrees)
+{
+    rotateCells({cellIndex}, deltaDegrees);
+}
+
+void ComparePanel::rotateAllCells(int deltaDegrees)
+{
+    QList<int> indices;
+    indices.reserve(m_cells.size());
+    for (int i = 0; i < m_cells.size(); ++i) {
+        indices.append(i);
+    }
+    rotateCells(indices, deltaDegrees);
+}
+
+void ComparePanel::rotateCells(const QList<int> &cellIndices, int deltaDegrees)
+{
+    const int normalizedDelta = ImageUtils::normalizeRotationDegrees(deltaDegrees);
+    if (normalizedDelta == 0 || cellIndices.isEmpty()) {
+        return;
+    }
+
+    finishKeyboardComparePreview();
+
+    const QSize previousReferenceSize = resizeReferenceSize();
+    QList<int> rotatedIndices;
+    rotatedIndices.reserve(cellIndices.size());
+
+    // Pass 1a: update rotation state and invalidate per-cell resize caches across
+    // every targeted cell before touching shared reference sizes or dependent jobs.
+    for (int cellIndex : cellIndices) {
+        if (cellIndex < 0 || cellIndex >= m_cells.size()) {
+            continue;
+        }
+        ImageCell &cell = m_cells[cellIndex];
+        if (cell.imagePath.isEmpty() && cell.originalImage.isNull() && cell.previewImage.isNull()) {
+            continue;
+        }
+
+        cell.rotationDegrees = ImageUtils::normalizeRotationDegrees(
+            cell.rotationDegrees + normalizedDelta);
+        updateRotatedImages(cell);
+        markResizeWorkStale(cell);
+        invalidateResizedCompareImage(cell);
+        rotatedIndices.append(cellIndex);
+    }
+
+    if (rotatedIndices.isEmpty()) {
+        return;
+    }
+
+    // Pass 1b: invalidate tolerance caches/jobs now that all rotated cells have
+    // their updated base geometry.
+    for (int cellIndex : std::as_const(rotatedIndices)) {
+        cancelToleranceJobsDependingOn(cellIndex);
+        ImageCell &cell = m_cells[cellIndex];
+        // Never leave a pre-rotation tolerance map visible while the updated
+        // async tolerance map (or resized input) is being computed.
+        if (cell.showingToleranceMap && cell.imageWidget) {
+            const QImage base = baseImageForCell(cellIndex);
+            if (!base.isNull()) {
+                cell.imageWidget->setImage(base, false);
+            }
+        }
+    }
+
+    for (int cellIndex : std::as_const(rotatedIndices)) {
+        updateCellHeader(cellIndex);
+    }
+
+    const bool referenceSizeChanged = previousReferenceSize != resizeReferenceSize();
+    if (referenceSizeChanged && m_resizeToFirstImageEnabled) {
+        refreshCellsUsingLargestImage();
+        return;
+    }
+
+    // Pass 2: refresh rotated cells and regenerate any dependent tolerance maps.
+    QSet<int> refreshedToleranceTargets;
+    for (int cellIndex : std::as_const(rotatedIndices)) {
+        ImageCell &cell = m_cells[cellIndex];
+        if (cell.showingToleranceMap && cell.toleranceSourceIndex >= 0) {
+            showToleranceMap(cell.toleranceSourceIndex, cellIndex);
+            refreshedToleranceTargets.insert(cellIndex);
+        } else if (!baseImageForCell(cellIndex).isNull()) {
+            showOriginalImage(cellIndex, false);
+        }
+    }
+
+    for (int targetIndex = 0; targetIndex < m_cells.size(); ++targetIndex) {
+        if (refreshedToleranceTargets.contains(targetIndex)) {
+            continue;
+        }
+        const ImageCell &target = m_cells.at(targetIndex);
+        if (!target.showingToleranceMap || target.toleranceSourceIndex < 0) {
+            continue;
+        }
+        if (rotatedIndices.contains(target.toleranceSourceIndex)) {
+            showToleranceMap(target.toleranceSourceIndex, targetIndex);
+        }
+    }
+}
+
+void ComparePanel::updateRotatedImages(ImageCell &cell)
+{
+    cell.rotationDegrees = ImageUtils::normalizeRotationDegrees(cell.rotationDegrees);
+    if (cell.rotationDegrees == 0) {
+        cell.rotatedOriginalImage = QImage();
+        cell.rotatedPreviewImage = QImage();
+        return;
+    }
+
+    cell.rotatedOriginalImage = cell.originalImage.isNull()
+        ? QImage()
+        : ImageUtils::rotateByRightAngle(cell.originalImage, cell.rotationDegrees);
+    cell.rotatedPreviewImage = (cell.originalImage.isNull() && !cell.previewImage.isNull())
+        ? ImageUtils::rotateByRightAngle(cell.previewImage, cell.rotationDegrees)
+        : QImage();
+}
+
+void ComparePanel::resetCellRotation(ImageCell &cell)
+{
+    cell.rotationDegrees = 0;
+    cell.rotatedOriginalImage = QImage();
+    cell.rotatedPreviewImage = QImage();
+}
+
 void ComparePanel::updateCellHeader(int cellIndex)
 {
     if (cellIndex < 0 || cellIndex >= m_cells.size()) {
@@ -2638,23 +2863,41 @@ void ComparePanel::updateCellHeader(int cellIndex)
     }
 
     const QString displayName = cellDisplayName(cellIndex);
+    const QString sshServerName = (SshPath::isSshPath(cell.folderPath) && m_sshService)
+        ? m_sshService->serverDisplayName(SshPath::serverId(cell.folderPath))
+        : QString();
+    const QString folderLocation = SshPath::isSshPath(cell.folderPath)
+        ? SshPath::displayLocation(cell.folderPath, sshServerName)
+        : cell.folderPath;
     if (cell.imagePath.isEmpty()) {
         cell.headerLabel->setText(
             QStringLiteral("%1\n%2").arg(tr("未选择图片"), displayName));
         cell.headerLabel->setToolTip(QStringLiteral("%1\n%2")
-                                         .arg(displayName, cell.folderPath));
+                                         .arg(displayName, folderLocation));
         updateImageNameOverlay(cellIndex);
         return;
     }
 
-    QString imageLabel = QFileInfo(cell.imagePath).fileName();
+    QString imageLabel = SshPath::isSshPath(cell.imagePath)
+        ? SshPath::fileName(cell.imagePath)
+        : QFileInfo(cell.imagePath).fileName();
+    const QString imageLocation = SshPath::isSshPath(cell.imagePath)
+        ? SshPath::displayLocation(cell.imagePath, sshServerName)
+        : cell.imagePath;
     if (!cell.originalImage.isNull()) {
+        const QImage &effectiveOriginal =
+            (cell.rotationDegrees != 0 && !cell.rotatedOriginalImage.isNull())
+                ? cell.rotatedOriginalImage
+                : cell.originalImage;
         imageLabel += QStringLiteral("  ·  %1 × %2")
-                          .arg(cell.originalImage.width()).arg(cell.originalImage.height());
+                          .arg(effectiveOriginal.width()).arg(effectiveOriginal.height());
+    }
+    if (cell.rotationDegrees != 0) {
+        imageLabel += QStringLiteral("  ·  %1°").arg(cell.rotationDegrees);
     }
     cell.headerLabel->setText(QStringLiteral("%1\n%2").arg(imageLabel, displayName));
     cell.headerLabel->setToolTip(QStringLiteral("%1\n%2\n%3")
-                                     .arg(displayName, imageLabel, cell.imagePath));
+                                     .arg(displayName, imageLabel, imageLocation));
     updateImageNameOverlay(cellIndex);
 }
 
@@ -2707,6 +2950,16 @@ QString ComparePanel::cellDisplayName(int cellIndex) const
         return cell.customDisplayName;
     }
 
+    if (SshPath::isSshPath(cell.folderPath)) {
+        const QString serverName = m_sshService
+            ? m_sshService->serverDisplayName(SshPath::serverId(cell.folderPath))
+            : QString();
+        const QString name = SshPath::displayName(cell.folderPath, serverName);
+        if (!name.isEmpty()) {
+            return name;
+        }
+    }
+
     const QString folderName = QDir(cell.folderPath).dirName();
     if (!folderName.isEmpty()) {
         return folderName;
@@ -2719,8 +2972,17 @@ QImage ComparePanel::baseImageForCell(int cellIndex) const
 {
     if (cellIndex < 0 || cellIndex >= m_cells.size()) return QImage();
 
-    const QImage &original = m_cells[cellIndex].originalImage;
-    const QImage &preview = m_cells[cellIndex].previewImage;
+    const ImageCell &cell = m_cells[cellIndex];
+    if (cell.rotationDegrees != 0) {
+        if (!cell.rotatedOriginalImage.isNull()) {
+            return cell.rotatedOriginalImage;
+        }
+        if (!cell.rotatedPreviewImage.isNull()) {
+            return cell.rotatedPreviewImage;
+        }
+    }
+    const QImage &original = cell.originalImage;
+    const QImage &preview = cell.previewImage;
     return original.isNull() ? preview : original;
 }
 
@@ -2983,6 +3245,7 @@ void ComparePanel::onImageReady(const QString &imagePath, const QImage &image)
         m_cells[i].hasImage = true;
         m_cells[i].showingPreview = false;
         m_cells[i].previewImage = QImage();
+        updateRotatedImages(m_cells[i]);
         m_cells[i].cachedToleranceImage = QImage();
         showOriginalImage(i, /*resetView=*/!wasShowingZoomedPreview);
         updateCellHeader(i);
@@ -3036,12 +3299,12 @@ void ComparePanel::onMarkChanged(const QString &folderPath,
 {
     Q_UNUSED(category);
 
-    const QString changedFolder = QDir::cleanPath(QFileInfo(folderPath).absoluteFilePath());
-    const QString changedImage = QDir::cleanPath(QFileInfo(imagePath).absoluteFilePath());
+    const QString changedFolder = ImageMarkManager::normalizeFolderPath(folderPath);
+    const QString changedImage = ImageMarkManager::normalizeImagePath(imagePath);
 
     for (int i = 0; i < m_cells.size(); ++i) {
-        const QString cellFolder = QDir::cleanPath(QFileInfo(m_cells[i].folderPath).absoluteFilePath());
-        const QString cellImage = QDir::cleanPath(QFileInfo(m_cells[i].imagePath).absoluteFilePath());
+        const QString cellFolder = ImageMarkManager::normalizeFolderPath(m_cells[i].folderPath);
+        const QString cellImage = ImageMarkManager::normalizeImagePath(m_cells[i].imagePath);
         if (cellFolder == changedFolder && cellImage == changedImage) {
             updateMarkButtonsForCell(i);
         }

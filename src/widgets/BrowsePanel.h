@@ -24,6 +24,7 @@ class CompareSession;
 class ImageListModel;
 class ImageLoader;
 class ImageMarkManager;
+class SshService;
 
 /**
  * @brief Image browsing panel with multi-column thumbnail layout.
@@ -44,6 +45,7 @@ public:
     ~BrowsePanel() override;
 
     void setImageMarkManager(ImageMarkManager *manager);
+    void setSshService(SshService *sshService);
 
     /**
      * @brief Enable/disable fuzzy file-name matching for Alt+click selection.
@@ -249,6 +251,7 @@ private:
     CompareSession *m_session = nullptr;
     ImageLoader *m_imageLoader = nullptr;
     ImageMarkManager *m_markManager = nullptr;
+    SshService *m_sshService = nullptr;
     QVBoxLayout *m_rootLayout = nullptr;
     QLabel *m_scanStatusLabel = nullptr;
     bool m_fuzzyFileNameMatch = false;

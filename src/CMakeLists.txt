@@ -24,6 +24,8 @@ set(SOURCES
     widgets/SettingsDialog.h
     widgets/VlmProviderSettingsDialog.cpp
     widgets/VlmProviderSettingsDialog.h
+    widgets/SshServerDialog.cpp
+    widgets/SshServerDialog.h
     widgets/ThumbnailWidget.cpp
     widgets/ThumbnailWidget.h
     widgets/ArrowOverlay.cpp
@@ -34,6 +36,10 @@ set(SOURCES
     utils/FileUtils.h
     utils/ImageUtils.cpp
     utils/ImageUtils.h
+    utils/SshTypes.cpp
+    utils/SshTypes.h
+    utils/SshConfigParser.cpp
+    utils/SshConfigParser.h
     services/SettingsManager.cpp
     services/SettingsManager.h
     services/ImageMarkManager.cpp
@@ -48,6 +54,12 @@ set(SOURCES
     services/ImageComparer.h
     services/ComparisonImageComposer.cpp
     services/ComparisonImageComposer.h
+    services/SftpProtocol.cpp
+    services/SftpProtocol.h
+    services/SshAskPass.cpp
+    services/SshAskPass.h
+    services/SshService.cpp
+    services/SshService.h
     services/VlmAnnotationService.cpp
     services/VlmAnnotationService.h
     styles/FluentStyle.cpp
@@ -80,6 +92,8 @@ set(LIB_SOURCES
     widgets/SettingsDialog.h
     widgets/VlmProviderSettingsDialog.cpp
     widgets/VlmProviderSettingsDialog.h
+    widgets/SshServerDialog.cpp
+    widgets/SshServerDialog.h
     widgets/ThumbnailWidget.cpp
     widgets/ThumbnailWidget.h
     widgets/ArrowOverlay.cpp
@@ -90,6 +104,10 @@ set(LIB_SOURCES
     utils/FileUtils.h
     utils/ImageUtils.cpp
     utils/ImageUtils.h
+    utils/SshTypes.cpp
+    utils/SshTypes.h
+    utils/SshConfigParser.cpp
+    utils/SshConfigParser.h
     services/SettingsManager.cpp
     services/SettingsManager.h
     services/ImageMarkManager.cpp
@@ -104,6 +122,12 @@ set(LIB_SOURCES
     services/ImageComparer.h
     services/ComparisonImageComposer.cpp
     services/ComparisonImageComposer.h
+    services/SftpProtocol.cpp
+    services/SftpProtocol.h
+    services/SshAskPass.cpp
+    services/SshAskPass.h
+    services/SshService.cpp
+    services/SshService.h
     services/VlmAnnotationService.cpp
     services/VlmAnnotationService.h
     styles/FluentStyle.cpp

@@ -2,15 +2,20 @@
 #include <QIcon>
 #include "app/MainWindow.h"
 #include "services/SettingsManager.h"
+#include "services/SshAskPass.h"
 #include "styles/FluentStyle.h"
 
 int main(int argc, char *argv[])
 {
+    if (SshAskPass::isAskPassInvocation()) {
+        return SshAskPass::runAskPassHelper(argc, argv);
+    }
+
     QApplication app(argc, argv);
 
     // Application metadata
     QApplication::setApplicationName("ImageCompare");
-    QApplication::setApplicationVersion("1.7.17");
+    QApplication::setApplicationVersion("1.8.3");
     QApplication::setOrganizationName("ImageCompare");
 
     // Application icon
