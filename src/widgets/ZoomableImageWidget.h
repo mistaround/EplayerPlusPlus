@@ -46,6 +46,7 @@ public:
     void setMagnifierEnabled(bool enabled);
     void setMagnifierAnchor(std::optional<QPointF> normalized);
     void setMagnifierParameters(double magnification, double size);
+    QImage renderMagnifier(const QImage &image, const QPointF &anchor, QRectF &relativeFrame) const;
     void setImageInformationVisible(bool visible);
     void setImageInformationSource(const QString &path, const QImage &original);
     void setSshBackend(std::shared_ptr<SshBackend> sshBackend);
@@ -209,7 +210,13 @@ private:
     QPointF normalizedImageToWidget(const QPointF &normalizedImage) const;
 
     void updateMagnifierHover(const QPointF &position);
-    void paintMagnifier(QPainter &painter, const QRectF &visibleTarget, const QRectF &sourceRect);
+    struct MagnifierGeometry {
+        QRectF frame;
+        QRectF sample;
+    };
+    MagnifierGeometry magnifierGeometry(const QPointF &anchor, const QRectF &visibleTarget,
+                                        const QRectF &sourceRect) const;
+    void paintMagnifier(QPainter &painter, const QImage &image, const MagnifierGeometry &geometry) const;
     void paintImageInformation(QPainter &painter, const QRectF &visibleTarget) const;
     void requestImageInformation();
 

@@ -212,6 +212,19 @@ QImage compose(const QList<CellItem> &cells, const Options &options)
         QRectF target(QPointF(), source.size() * imageScale);
         target.moveCenter(imageArea.center());
         painter.drawImage(target, cell.image, source);
+        if (!cell.magnifierImage.isNull() && cell.magnifierFrame.isValid()) {
+            const qreal side = std::min({cell.magnifierFrame.width() * target.width(),
+                                         cell.magnifierFrame.height() * target.height(),
+                                         target.width(), target.height()});
+            // If the lens sits in the viewport's letterbox, fit it inside the exported crop.
+            const qreal x = std::clamp(cell.magnifierFrame.x() * target.width(), 0.0, target.width() - side);
+            const qreal y = std::clamp(cell.magnifierFrame.y() * target.height(), 0.0, target.height() - side);
+            const QRectF frame(target.x() + x, target.y() + y, side, side);
+            painter.save();
+            painter.setRenderHint(QPainter::SmoothPixmapTransform, false);
+            painter.drawImage(frame, cell.magnifierImage);
+            painter.restore();
+        }
     }
     painter.end();
     return result;

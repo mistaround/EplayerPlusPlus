@@ -721,6 +721,11 @@ void tst_MainWindow::commandBar_copyComparisonImageButtonCopiesToClipboard()
     QVERIFY(!bar->isVisible());
     QVERIFY(!browse->isVisible());
     QVERIFY(!comparePanel->findChild<QLabel *>(QStringLiteral("compareCellIndexBadge"))->isVisible());
+    const auto overlays = comparePanel->findChildren<QLabel *>(QStringLiteral("compareImageNameOverlay"));
+    QCOMPARE(overlays.size(), 2);
+    for (auto *overlay : overlays) {
+        QVERIFY(overlay->isVisible());
+    }
 
     const auto images = comparePanel->findChildren<ZoomableImageWidget *>();
     QCOMPARE(images.size(), 2);

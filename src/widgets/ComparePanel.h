@@ -245,6 +245,7 @@ private:
     void refreshCellsUsingLargestImage();
     void resizeImageCell(int cellIndex);
     void setMagnifierAnchor(std::optional<QPointF> anchor);
+    void clearMagnifierAnchor();
     void rebuildCompareButtons();
     int compareTargetIndexForNumberKey(int key) const;
     bool canHandleNumberCompareShortcut(const QKeyEvent *event) const;
@@ -300,6 +301,7 @@ private:
     bool m_imageInformationVisible = false;
     ZoomableImageWidget *m_magnifierSource = nullptr;
     std::optional<QPointF> m_magnifierAnchor;
+    std::optional<QPointF> m_lastMagnifierAnchor;
     double m_magnification = 3.0;
     double m_magnifierSize = 160;
     QWidget *m_gridContainer = nullptr;
