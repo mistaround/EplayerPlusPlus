@@ -61,6 +61,7 @@ class tst_MainWindow : public QObject
     Q_OBJECT
 
 private slots:
+    void initTestCase();
     void commandBar_removesDeadMenuAndBrowseButtons();
     void commandBar_usesVectorIconsAndCleanThresholdReadout();
     void commandBar_overflowsCleanlyAtMinimumWindowWidth_data();
@@ -76,11 +77,20 @@ private slots:
     void browsePanel_notCollapsibleButHidableByToggle();
 
 private:
+    QTemporaryDir m_settingsDir;
     static QList<QListView *> sortedViews(BrowsePanel &panel);
     static void waitForRows(QListView *view, int rows);
     static void clickRow(QListView *view, int row);
     static bool isRowSelected(QListView *view, int row);
 };
+
+void tst_MainWindow::initTestCase()
+{
+    QVERIFY(m_settingsDir.isValid());
+    QCoreApplication::setOrganizationName(QStringLiteral("ImageCompareTests"));
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_settingsDir.path());
+}
 
 QList<QListView *> tst_MainWindow::sortedViews(BrowsePanel &panel)
 {
