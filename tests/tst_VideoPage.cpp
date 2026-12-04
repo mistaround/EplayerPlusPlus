@@ -3,6 +3,7 @@
 #include <QComboBox>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QMediaPlayer>
 #include <QPushButton>
 #include <QScreen>
@@ -11,7 +12,9 @@
 #include <QTabBar>
 #include <QTemporaryDir>
 #include <QToolButton>
-#include <QTreeWidget>
+#include <QLabel>
+#include <QListWidget>
+#include <QStyleOptionSlider>
 #include <QVideoFrame>
 #include <QVideoSink>
 #include <QVideoWidget>
@@ -46,32 +49,41 @@ private slots:
         auto *comparison = window.findChild<VideoComparePanel *>();
         auto *browser = window.findChild<VideoBrowserPanel *>();
         QVERIFY(folders && session && tabs && comparison && browser);
-        auto *list = browser->findChild<QTreeWidget *>();
         auto *play = comparison->findChild<QPushButton *>(QStringLiteral("videoPlayButton"));
         auto *timeline = comparison->findChild<QSlider *>(QStringLiteral("videoTimeline"));
-        auto *audio = comparison->findChild<QComboBox *>();
-        QVERIFY(list && play && timeline && audio);
+        auto *audio = comparison->findChild<QComboBox *>(QStringLiteral("videoAudioSource"));
+        auto *speed = comparison->findChild<QComboBox *>(QStringLiteral("videoPlaybackSpeed"));
+        auto *zoom = comparison->findChild<QComboBox *>(QStringLiteral("videoZoom"));
+        auto *names = comparison->findChild<QPushButton *>(QStringLiteral("videoNames"));
+        auto *previous = comparison->findChild<QPushButton *>(QStringLiteral("previousVideo"));
+        auto *next = comparison->findChild<QPushButton *>(QStringLiteral("nextVideo"));
+        auto *fullScreen = comparison->findChild<QPushButton *>(QStringLiteral("videoFullScreen"));
+        QVERIFY(play && timeline && audio && speed && zoom && names && previous && next && fullScreen);
 
         emit folders->addToCompareRequested(temp.path());
         QCOMPARE(session->folders(), QStringList{temp.path()});
         tabs->setCurrentIndex(1);
         QVERIFY(comparison->isVisible());
-        QVERIFY(QDir(temp.path()).mkdir(QStringLiteral("videos")));
-        const QString folder = QDir(temp.path()).filePath(QStringLiteral("videos"));
-        for (const QString &name : {QStringLiteral("left.mp4"), QStringLiteral("right.mp4")}) {
-            QVERIFY(QFile::copy(sample, QDir(folder).filePath(name)));
+        for (const QString &name : {QStringLiteral("left"), QStringLiteral("right")}) {
+            QVERIFY(QDir(temp.path()).mkdir(name));
+            const QString folder = QDir(temp.path()).filePath(name);
+            for (const QString &clip : {QStringLiteral("01.mp4"), QStringLiteral("02.mp4")}) {
+                QVERIFY(QFile::copy(sample, QDir(folder).filePath(clip)));
+            }
+            emit folders->addToCompareRequested(folder);
         }
-        emit folders->addToCompareRequested(folder);
         QCOMPARE(session->folders(), QStringList{temp.path()});
-        QCOMPARE(list->topLevelItemCount(), 1);
-        auto *root = list->topLevelItem(0);
-        QTRY_COMPARE(root->childCount(), 2);
-        for (int i = 0; i < 2; ++i) {
-            auto *item = root->child(i);
-            QTRY_VERIFY(item->text(0).endsWith(QStringLiteral("0:05")));
-            emit list->itemActivated(item, 0);
+        const auto columns = browser->findChildren<QListWidget *>(QStringLiteral("videoFolderList"));
+        QCOMPARE(columns.size(), 2);
+        QTRY_VERIFY(columns[0]->mapTo(browser, QPoint()).x() < columns[1]->mapTo(browser, QPoint()).x());
+        for (auto *column : columns) {
+            QTRY_COMPARE(column->count(), 2);
+            QTRY_VERIFY(column->item(0)->text().endsWith(QStringLiteral("0:05")));
         }
-        emit list->itemActivated(root->child(0), 0);
+        for (auto *column : columns) {
+            emit column->itemActivated(column->item(0));
+        }
+        emit columns[0]->itemActivated(columns[0]->item(0));
 
         const auto players = comparison->findChildren<QMediaPlayer *>();
         const auto videos = comparison->findChildren<QVideoWidget *>();
@@ -88,14 +100,55 @@ private slots:
         }
         QTRY_VERIFY(timeline->value() >= 200);
 
-        play->click();
+        speed->setCurrentIndex(speed->findData(2.0));
+        for (auto *player : players) {
+            QCOMPARE(player->playbackRate(), 2.0);
+        }
+        speed->setCurrentIndex(speed->findData(1.0));
+
+        // Drag the actual handle and keep the button pressed while checking the decoded frames.
+        QStyleOptionSlider option;
+        option.initFrom(timeline);
+        option.orientation = Qt::Horizontal;
+        option.minimum = timeline->minimum();
+        option.maximum = timeline->maximum();
+        option.sliderPosition = timeline->sliderPosition();
+        option.sliderValue = timeline->value();
+        const QRect handle = timeline->style()->subControlRect(QStyle::CC_Slider, &option, QStyle::SC_SliderHandle, timeline);
+        const QPoint grab = handle.center();
+        const QPoint target(timeline->width() * 2 / 3, grab.y());
+        QTest::mousePress(timeline, Qt::LeftButton, Qt::NoModifier, grab);
+        QVERIFY(timeline->isSliderDown());
+        QTest::mouseMove(timeline, target);
+        QTRY_VERIFY(timeline->sliderPosition() >= 2500);
+        const int draggedPosition = timeline->sliderPosition();
         for (auto *player : players) {
             QTRY_COMPARE(player->playbackState(), QMediaPlayer::PausedState);
+            QTRY_VERIFY(qAbs(player->position() - draggedPosition) < 250);
         }
-        timeline->setValue(2300);
+        for (auto *video : videos) {
+            QTRY_VERIFY(qAbs(video->videoSink()->videoFrame().startTime() / 1000 - draggedPosition) < 350);
+        }
+        QTest::mouseRelease(timeline, Qt::LeftButton, Qt::NoModifier, target);
         for (auto *player : players) {
-            QTRY_VERIFY(qAbs(player->position() - 2300) < 350);
+            QTRY_COMPARE(player->playbackState(), QMediaPlayer::PlayingState);
         }
+        play->click();
+        timeline->setValue(1200);
+        for (auto *player : players) {
+            QTRY_VERIFY(qAbs(player->position() - 1200) < 250);
+        }
+
+        const auto titles = comparison->findChildren<QLabel *>(QStringLiteral("videoTitle"));
+        QCOMPARE(titles.size(), 2);
+        names->click();
+        QVERIFY(titles[0]->isHidden());
+        names->click();
+        QVERIFY(titles[0]->isVisible());
+        zoom->setCurrentIndex(zoom->findData(200));
+        QTRY_VERIFY(videos[0]->width() > videos[0]->parentWidget()->width());
+        zoom->setCurrentIndex(zoom->findData(100));
+        QTRY_COMPARE(videos[0]->width(), videos[0]->parentWidget()->width());
 
         audio->setCurrentIndex(2);
         QVERIFY(players[0]->audioOutput()->isMuted());
@@ -109,7 +162,7 @@ private slots:
         tabs->setCurrentIndex(1);
         QCOMPARE(timeline->value(), pausedPosition);
 
-        emit comparison->fullScreenRequested();
+        fullScreen->click();
         QTRY_VERIFY(window.isFullScreen());
         QTRY_COMPARE(window.size(), window.screen()->size());
         QTRY_VERIFY(window.isActiveWindow());
@@ -120,6 +173,35 @@ private slots:
         QTest::keyClick(window.focusWidget(), Qt::Key_Escape);
         QTRY_VERIFY(!window.isFullScreen());
         QVERIFY(browser->isVisible());
+
+        const auto solo = comparison->findChildren<QToolButton *>(QStringLiteral("soloVideoButton"));
+        QCOMPARE(solo.size(), 2);
+        play->click();
+        solo[0]->click();
+        QTRY_VERIFY(window.isFullScreen());
+        QVERIFY(videos[0]->isVisible());
+        QVERIFY(!videos[1]->isVisible());
+        QTRY_COMPARE(players[1]->playbackState(), QMediaPlayer::PausedState);
+        QTRY_COMPARE(players[0]->playbackState(), QMediaPlayer::PlayingState);
+        QVERIFY(!players[0]->audioOutput()->isMuted());
+        QVERIFY(players[1]->audioOutput()->isMuted());
+        solo[0]->click();
+        QTRY_VERIFY(!window.isFullScreen());
+        QTRY_VERIFY(videos[1]->isVisible());
+        QVERIFY(players[0]->audioOutput()->isMuted());
+        QVERIFY(!players[1]->audioOutput()->isMuted());
+        play->click();
+
+        next->click();
+        for (auto *player : players) {
+            QTRY_COMPARE(QFileInfo(player->source().toLocalFile()).fileName(), QStringLiteral("02.mp4"));
+        }
+        next->click();
+        QCOMPARE(QFileInfo(players[0]->source().toLocalFile()).fileName(), QStringLiteral("02.mp4"));
+        previous->click();
+        for (auto *player : players) {
+            QTRY_COMPARE(QFileInfo(player->source().toLocalFile()).fileName(), QStringLiteral("01.mp4"));
+        }
 
         const auto removeButtons = comparison->findChildren<QToolButton *>(QStringLiteral("removeVideoButton"));
         QCOMPARE(removeButtons.size(), 2);

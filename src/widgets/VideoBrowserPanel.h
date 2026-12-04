@@ -1,13 +1,16 @@
 #ifndef VIDEOBROWSERPANEL_H
 #define VIDEOBROWSERPANEL_H
 
+#include <QStringList>
 #include <QWidget>
 
+class QHBoxLayout;
 class QLabel;
+class QListWidget;
+class QListWidgetItem;
 class QMediaPlayer;
+class QScrollArea;
 class QTimer;
-class QTreeWidget;
-class QTreeWidgetItem;
 class QVideoFrame;
 
 class VideoBrowserPanel : public QWidget
@@ -18,23 +21,34 @@ public:
     explicit VideoBrowserPanel(QWidget *parent = nullptr);
     void addFolder(const QString &path);
     void setActive(bool active);
+    QString adjacentVideo(const QString &folder, const QString &path, int step) const;
+    void revealVideo(const QString &folder, const QString &path);
 
 signals:
     void videoSelected(const QString &folder, const QString &path);
     void folderRemoved(const QString &folder);
 
 private:
+    struct Column {
+        QString folder;
+        QWidget *widget;
+        QListWidget *list;
+        QStringList paths;
+    };
+
     void loadNextPoster();
     void finishPoster(const QVideoFrame &frame);
-    void removeFolder(QTreeWidgetItem *root);
+    void resetSampler();
+    void removeFolder(QWidget *column);
 
-    QTreeWidget *m_tree;
+    QList<Column> m_columns;
+    QScrollArea *m_scroll;
+    QHBoxLayout *m_layout;
     QLabel *m_status;
     QMediaPlayer *m_sampler;
     QTimer *m_posterTimer;
     QTimer *m_timeout;
-    QTreeWidgetItem *m_poster = nullptr;
-    quint64 m_nextScanId = 0;
+    QListWidgetItem *m_poster = nullptr;
     bool m_active = false;
 };
 

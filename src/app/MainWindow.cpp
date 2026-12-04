@@ -755,6 +755,13 @@ void MainWindow::setupConnections()
     });
     connect(m_videoBrowser, &VideoBrowserPanel::folderRemoved, m_videoCompare, &VideoComparePanel::removeFolder);
     connect(m_videoCompare, &VideoComparePanel::fullScreenRequested, m_fullScreenAction, &QAction::trigger);
+    connect(m_videoCompare, &VideoComparePanel::singleVideoFullScreenRequested, this, [this] {
+        m_fullScreenAction->setChecked(true);
+        m_videoCompare->setFocus(Qt::ShortcutFocusReason);
+    });
+    connect(m_videoCompare, &VideoComparePanel::navigationRequested, this, [this](int step) {
+        m_videoCompare->navigate(*m_videoBrowser, step);
+    });
 
     // Export folder classification → save dialog (from both folder tree and
     // thumbnail-column blank-area context menus).
@@ -773,19 +780,19 @@ void MainWindow::setupConnections()
     connect(m_comparePanel, &ComparePanel::navigateNextRequested,
             m_browsePanel, &BrowsePanel::navigateNext);
 
-    auto *previousShortcut = new QShortcut(QKeySequence(Qt::Key_Up), this);
-    previousShortcut->setContext(Qt::WindowShortcut);
-    connect(previousShortcut, &QShortcut::activated, m_browsePanel, &BrowsePanel::navigatePrevious);
-    connect(m_pages, &QTabBar::currentChanged, previousShortcut, [previousShortcut](int page) {
-        previousShortcut->setEnabled(page == 0);
-    });
-
-    auto *nextShortcut = new QShortcut(QKeySequence(Qt::Key_Down), this);
-    nextShortcut->setContext(Qt::WindowShortcut);
-    connect(nextShortcut, &QShortcut::activated, m_browsePanel, &BrowsePanel::navigateNext);
-    connect(m_pages, &QTabBar::currentChanged, nextShortcut, [nextShortcut](int page) {
-        nextShortcut->setEnabled(page == 0);
-    });
+    for (int key : {Qt::Key_Up, Qt::Key_Down}) {
+        auto *shortcut = new QShortcut(QKeySequence(key), this);
+        shortcut->setContext(Qt::WindowShortcut);
+        connect(shortcut, &QShortcut::activated, this, [this, key] {
+            if (m_pages->currentIndex() == 1) {
+                m_videoCompare->navigate(*m_videoBrowser, key == Qt::Key_Up ? -1 : 1);
+            } else if (key == Qt::Key_Up) {
+                m_browsePanel->navigatePrevious();
+            } else {
+                m_browsePanel->navigateNext();
+            }
+        });
+    }
 
     connect(m_browsePanel, &BrowsePanel::scanStatusChanged,
             this, [this](const QString &statusText) {
