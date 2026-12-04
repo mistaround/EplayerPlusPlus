@@ -488,6 +488,26 @@ QMenu::separator {
 }
 
 /* ============================================================
+   QTabBar
+   ============================================================ */
+QTabBar::tab {
+    background: palette(base);
+    color: palette(button-text);
+    padding: 6px 14px;
+    border: 1px solid palette(mid);
+    border-radius: 6px;
+    margin-right: 4px;
+}
+QTabBar::tab:hover {
+    background: palette(light);
+}
+QTabBar::tab:selected {
+    background: palette(midlight);
+    color: palette(link);
+    border-color: palette(link);
+}
+
+/* ============================================================
    QToolBar
    ============================================================ */
 QToolBar {

@@ -10,6 +10,7 @@ Cross-platform desktop application for browsing and **visually diffing image fol
 
 ## Features
 
+- **Local video comparison** — switch to the video tab, add folders from the shared sidebar, then double-click MP4 videos to add them to the comparison. Videos share a playback timeline and one selectable audio source.
 - **Side-by-side browse of any number of folders** — each folder becomes a scrollable column of thumbnails, all aligned for visual comparison. Additional folders scroll horizontally instead of being capped.
 - **Three selection modes** for picking what to compare:
   - **Click** — select a single image in one column.
@@ -29,11 +30,11 @@ Pre-built installers and portable archives for Windows, macOS, and Linux are pub
 |---|---|
 | Windows 10 / 11 (x64) | `ImageCompare-windows-x64-installer.exe` (Inno Setup) or `ImageCompare-windows-x64.zip` (portable) |
 | macOS 12+ (x64) | `ImageCompare-macos-x64.dmg` |
-| Linux (x64) | `ImageCompare-linux-x64.AppImage` |
+| Linux (x64) | `ImageCompare-linux-x64.AppImage` or `ImageCompare-linux-x64.tar.gz` (extract and run `run-imagecompare`) |
 
 ## Build from source
 
-Requirements: **Qt 6.7+** (with the `qtimageformats` module) and **CMake 3.20+**. C++17 compiler — MSVC 2019+, AppleClang 14+, or GCC 11+ / Clang 14+.
+Requirements: **Qt 6.7+** (with the `qtimageformats` and `qtmultimedia` modules) and **CMake 3.20+**. C++17 compiler — MSVC 2019+, AppleClang 14+, or GCC 11+ / Clang 14+.
 
 ```bash
 cmake -B build -DCMAKE_BUILD_TYPE=Release

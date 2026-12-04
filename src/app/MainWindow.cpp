@@ -3,6 +3,8 @@
 #include "widgets/FolderPanel.h"
 #include "widgets/BrowsePanel.h"
 #include "widgets/ComparePanel.h"
+#include "widgets/VideoBrowserPanel.h"
+#include "widgets/VideoComparePanel.h"
 #include "widgets/VlmAnnotationDialog.h"
 #include "widgets/SettingsDialog.h"
 #include "services/SettingsManager.h"
@@ -37,6 +39,8 @@
 #include <QSaveFile>
 #include <QScopedValueRollback>
 #include <QShortcut>
+#include <QStackedWidget>
+#include <QTabBar>
 #include <QSizePolicy>
 #include <QSlider>
 #include <QStatusBar>
@@ -226,24 +230,36 @@ void MainWindow::setupUi()
     m_folderPanel = new FolderPanel(m_settingsManager, m_mainSplitter, m_sshService);
     m_folderPanel->setMinimumWidth(280);
 
-    // Center panel — Image browsing
-    m_browsePanel = new BrowsePanel(m_compareSession, m_imageLoader, m_mainSplitter);
+    m_pages = new QTabBar(central);
+    m_pages->setObjectName(QStringLiteral("compareModeTabs"));
+    m_pages->setExpanding(false);
+    m_pages->addTab(tr("图片对比"));
+    m_pages->addTab(tr("视频对比"));
+    rootLayout->addWidget(m_pages);
+
+    m_browseStack = new QStackedWidget(m_mainSplitter);
+    m_browsePanel = new BrowsePanel(m_compareSession, m_imageLoader, m_browseStack);
     m_browsePanel->setImageMarkManager(m_imageMarkManager);
     m_browsePanel->setSshService(m_sshService);
+    m_videoBrowser = new VideoBrowserPanel(m_browseStack);
+    m_browseStack->addWidget(m_browsePanel);
+    m_browseStack->addWidget(m_videoBrowser);
 
-    // Right panel — Image comparison
-    m_comparePanel = new ComparePanel(m_compareSession, m_settingsManager, m_imageLoader, m_mainSplitter);
+    m_compareStack = new QStackedWidget(m_mainSplitter);
+    m_comparePanel = new ComparePanel(m_compareSession, m_settingsManager, m_imageLoader, m_compareStack);
     m_comparePanel->setImageMarkManager(m_imageMarkManager);
     m_comparePanel->setSshService(m_sshService);
     m_comparePanel->setControlsVisible(false);
     m_comparePanel->setMinimumWidth(650);
+    m_videoCompare = new VideoComparePanel(m_compareStack);
+    m_compareStack->addWidget(m_comparePanel);
+    m_compareStack->addWidget(m_videoCompare);
 
     rootLayout->addWidget(createCommandBar());
 
-    // Add panels to splitter
     m_mainSplitter->addWidget(m_folderPanel);
-    m_mainSplitter->addWidget(m_browsePanel);
-    m_mainSplitter->addWidget(m_comparePanel);
+    m_mainSplitter->addWidget(m_browseStack);
+    m_mainSplitter->addWidget(m_compareStack);
 
     // FolderPanel can be collapsed by dragging; BrowsePanel cannot — dragging its
     // handle to the edge just shrinks the thumbnails to their minimum and stops,
@@ -532,29 +548,29 @@ QWidget *MainWindow::createCommandBar()
     });
     addButton(m_ignoreColorProfileAction, /*collapsible=*/true, /*inOptionsGroup=*/true);
 
-    auto *fullScreenAction = new QAction(tr("全屏看图"), this);
-    fullScreenAction->setCheckable(true);
-    fullScreenAction->setAutoRepeat(false);
-    fullScreenAction->setShortcut(QKeySequence(Qt::Key_F11));
-    fullScreenAction->setToolTip(tr("全屏看图（F11，Esc 退出）"));
-    addAction(fullScreenAction);
-    connect(fullScreenAction, &QAction::toggled, this, &MainWindow::setImageFullScreen);
-    addButton(fullScreenAction, true, true);
+    m_fullScreenAction = new QAction(tr("全屏看图"), this);
+    m_fullScreenAction->setCheckable(true);
+    m_fullScreenAction->setAutoRepeat(false);
+    m_fullScreenAction->setShortcut(QKeySequence(Qt::Key_F11));
+    m_fullScreenAction->setToolTip(tr("全屏看图（F11，Esc 退出）"));
+    addAction(m_fullScreenAction);
+    connect(m_fullScreenAction, &QAction::toggled, this, &MainWindow::setCompareFullScreen);
+    addButton(m_fullScreenAction, true, true);
 
     m_exitFullScreenShortcut = new QShortcut(QKeySequence(Qt::Key_Escape), this);
     m_exitFullScreenShortcut->setEnabled(false);
-    connect(m_exitFullScreenShortcut, &QShortcut::activated, this, [fullScreenAction]() {
-        fullScreenAction->setChecked(false);
+    connect(m_exitFullScreenShortcut, &QShortcut::activated, this, [this]() {
+        m_fullScreenAction->setChecked(false);
     });
 
-    auto *magnifierAction = new QAction(tr("放大镜"), this);
-    magnifierAction->setCheckable(true);
-    magnifierAction->setAutoRepeat(false);
-    magnifierAction->setShortcut(QKeySequence(Qt::Key_F8));
-    magnifierAction->setToolTip(tr("同步放大镜（F8）。Alt+滚轮调整倍率，Ctrl+滚轮调整方框"));
-    addAction(magnifierAction);
-    connect(magnifierAction, &QAction::toggled, m_comparePanel, &ComparePanel::setMagnifierEnabled);
-    addButton(magnifierAction, true, true);
+    m_magnifierAction = new QAction(tr("放大镜"), this);
+    m_magnifierAction->setCheckable(true);
+    m_magnifierAction->setAutoRepeat(false);
+    m_magnifierAction->setShortcut(QKeySequence(Qt::Key_F8));
+    m_magnifierAction->setToolTip(tr("同步放大镜（F8）。Alt+滚轮调整倍率，Ctrl+滚轮调整方框"));
+    addAction(m_magnifierAction);
+    connect(m_magnifierAction, &QAction::toggled, m_comparePanel, &ComparePanel::setMagnifierEnabled);
+    addButton(m_magnifierAction, true, true);
 
     auto *imageInformationAction = new QAction(tr("图像信息"), this);
     imageInformationAction->setCheckable(true);
@@ -723,9 +739,22 @@ QAction *MainWindow::addCommandAction(const QIcon &icon,
 
 void MainWindow::setupConnections()
 {
-    // FolderPanel "add to compare" → CompareSession
-    connect(m_folderPanel, &FolderPanel::addToCompareRequested,
-            m_compareSession, &CompareSession::addFolder);
+    connect(m_pages, &QTabBar::currentChanged, this, [this](int page) {
+        setVideoPage(page == 1);
+    });
+    connect(m_folderPanel, &FolderPanel::addToCompareRequested, this, [this](const QString &path) {
+        if (m_pages->currentIndex() == 1) {
+            m_videoBrowser->addFolder(path);
+        } else {
+            m_compareSession->addFolder(path);
+        }
+    });
+    connect(m_videoBrowser, &VideoBrowserPanel::videoSelected, this, [this](const QString &folder, const QString &path) {
+        m_videoCompare->addVideo(folder, path);
+        m_videoCompare->setFocus(Qt::MouseFocusReason);
+    });
+    connect(m_videoBrowser, &VideoBrowserPanel::folderRemoved, m_videoCompare, &VideoComparePanel::removeFolder);
+    connect(m_videoCompare, &VideoComparePanel::fullScreenRequested, m_fullScreenAction, &QAction::trigger);
 
     // Export folder classification → save dialog (from both folder tree and
     // thumbnail-column blank-area context menus).
@@ -746,13 +775,17 @@ void MainWindow::setupConnections()
 
     auto *previousShortcut = new QShortcut(QKeySequence(Qt::Key_Up), this);
     previousShortcut->setContext(Qt::WindowShortcut);
-    connect(previousShortcut, &QShortcut::activated,
-            m_browsePanel, &BrowsePanel::navigatePrevious);
+    connect(previousShortcut, &QShortcut::activated, m_browsePanel, &BrowsePanel::navigatePrevious);
+    connect(m_pages, &QTabBar::currentChanged, previousShortcut, [previousShortcut](int page) {
+        previousShortcut->setEnabled(page == 0);
+    });
 
     auto *nextShortcut = new QShortcut(QKeySequence(Qt::Key_Down), this);
     nextShortcut->setContext(Qt::WindowShortcut);
-    connect(nextShortcut, &QShortcut::activated,
-            m_browsePanel, &BrowsePanel::navigateNext);
+    connect(nextShortcut, &QShortcut::activated, m_browsePanel, &BrowsePanel::navigateNext);
+    connect(m_pages, &QTabBar::currentChanged, nextShortcut, [nextShortcut](int page) {
+        nextShortcut->setEnabled(page == 0);
+    });
 
     connect(m_browsePanel, &BrowsePanel::scanStatusChanged,
             this, [this](const QString &statusText) {
@@ -895,7 +928,7 @@ void MainWindow::copyComparisonImage()
             m_copyFeedbackTimer->start(1500);
         }
     }
-    if (m_imageFullScreen) {
+    if (m_compareFullScreen) {
         return;
     }
     statusBar()->showMessage(
@@ -903,9 +936,28 @@ void MainWindow::copyComparisonImage()
         3000);
 }
 
-void MainWindow::setImageFullScreen(bool enabled)
+void MainWindow::setVideoPage(bool enabled)
 {
-    m_imageFullScreen = enabled;
+    if (m_compareFullScreen) {
+        m_fullScreenAction->setChecked(false);
+    }
+    if (!enabled) {
+        m_videoCompare->pause();
+    }
+    m_browseStack->setCurrentIndex(enabled ? 1 : 0);
+    m_compareStack->setCurrentIndex(enabled ? 1 : 0);
+    m_videoBrowser->setActive(enabled);
+    m_commandBar->setVisible(!enabled);
+    m_magnifierAction->setEnabled(!enabled);
+    m_copyComparisonImageAction->setEnabled(!enabled);
+    if (enabled) {
+        m_videoCompare->setFocus(Qt::OtherFocusReason);
+    }
+}
+
+void MainWindow::setCompareFullScreen(bool enabled)
+{
+    m_compareFullScreen = enabled;
     m_exitFullScreenShortcut->setEnabled(enabled);
 
     if (enabled) {
@@ -914,16 +966,18 @@ void MainWindow::setImageFullScreen(bool enabled)
         m_windowedSplitterSizes = m_mainSplitter->sizes();
         m_windowedFocus = focusWidget();
         m_restoreFolderPanel = !m_folderPanel->isHidden();
-        m_restoreBrowsePanel = !m_browsePanel->isHidden();
+        m_restoreBrowsePanel = !m_browseStack->isHidden();
         m_commandBar->hide();
         m_folderPanel->hide();
-        m_browsePanel->hide();
+        m_browseStack->hide();
+        m_pages->hide();
         m_comparePanel->setMinimumWidth(0);
         setMinimumSize(0, 0);
         centralWidget()->layout()->setContentsMargins(0, 0, 0, 0);
         m_comparePanel->setImageOnly(true);
+        m_videoCompare->setFullScreenControls(true);
         showFullScreen();
-        m_comparePanel->setFocus(Qt::ShortcutFocusReason);
+        m_compareStack->currentWidget()->setFocus(Qt::ShortcutFocusReason);
         return;
     }
 
@@ -931,9 +985,11 @@ void MainWindow::setImageFullScreen(bool enabled)
     m_comparePanel->setImageOnly(false);
     m_comparePanel->setMinimumWidth(650);
     setMinimumSize(m_windowedMinimumSize);
-    m_commandBar->show();
+    m_videoCompare->setFullScreenControls(false);
+    m_pages->show();
+    m_commandBar->setVisible(m_pages->currentIndex() == 0);
     m_folderPanel->setVisible(m_restoreFolderPanel);
-    m_browsePanel->setVisible(m_restoreBrowsePanel);
+    m_browseStack->setVisible(m_restoreBrowsePanel);
     if (m_restoreMaximized) {
         showMaximized();
     } else {
@@ -948,7 +1004,7 @@ void MainWindow::setImageFullScreen(bool enabled)
 void MainWindow::togglePanel(int panelIndex)
 {
     // In image-only mode the checkable actions update the panels' restored visibility.
-    if (m_imageFullScreen) {
+    if (m_compareFullScreen) {
         if (panelIndex == 0) {
             m_restoreFolderPanel = m_toggleFolderPanelAction->isChecked();
             if (m_restoreFolderPanel && m_windowedSplitterSizes[0] == 0) {
@@ -963,7 +1019,7 @@ void MainWindow::togglePanel(int panelIndex)
         return;
     }
     QWidget *panel = (panelIndex == 0) ? static_cast<QWidget *>(m_folderPanel)
-                   : (panelIndex == 1) ? static_cast<QWidget *>(m_browsePanel)
+                   : (panelIndex == 1) ? static_cast<QWidget *>(m_browseStack)
                                        : nullptr;
 
     QList<int> sizes = m_mainSplitter->sizes();
@@ -1002,7 +1058,7 @@ void MainWindow::togglePanel(int panelIndex)
     if (panelIndex == 0 && m_toggleFolderPanelAction) {
         m_toggleFolderPanelAction->setChecked(m_folderPanel && !m_folderPanel->isHidden());
     } else if (panelIndex == 1 && m_toggleBrowsePanelAction) {
-        m_toggleBrowsePanelAction->setChecked(m_browsePanel && !m_browsePanel->isHidden());
+        m_toggleBrowsePanelAction->setChecked(m_browseStack && !m_browseStack->isHidden());
     }
 }
 

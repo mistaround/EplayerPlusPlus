@@ -622,7 +622,7 @@ void tst_MainWindow::browsePanel_notCollapsibleButHidableByToggle()
     // Dragging the handle to the edge must NOT collapse the browse panel; it stops
     // at the panel's minimum (the thumbnails just reach their minimum size).
     QVERIFY(!splitter->isCollapsible(1));
-    QVERIFY(!browse->isHidden());
+    QVERIFY(browse->isVisible());
     QVERIFY(splitter->sizes().at(1) > 0);
 
     QAction *toggle = nullptr;
@@ -638,12 +638,12 @@ void tst_MainWindow::browsePanel_notCollapsibleButHidableByToggle()
     // The toggle still fully hides the panel (it hides the widget rather than
     // collapsing, which a non-collapsible pane would refuse)...
     toggle->trigger();
-    QTRY_VERIFY(browse->isHidden());
+    QTRY_VERIFY(!browse->isVisible());
     QTRY_COMPARE(splitter->sizes().at(1), 0);
 
     // ...and restores it (visible, non-zero width).
     toggle->trigger();
-    QTRY_VERIFY(!browse->isHidden());
+    QTRY_VERIFY(browse->isVisible());
     QTRY_VERIFY(splitter->sizes().at(1) > 0);
 }
 

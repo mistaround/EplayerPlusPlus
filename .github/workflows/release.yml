@@ -33,7 +33,7 @@ jobs:
           host: windows
           target: desktop
           arch: win64_msvc2019_64
-          modules: 'qtimageformats'
+          modules: 'qtimageformats qtmultimedia'
 
       - name: Configure CMake
         run: cmake -B build -DCMAKE_BUILD_TYPE=${{ env.BUILD_TYPE }}
@@ -218,7 +218,7 @@ jobs:
           host: mac
           target: desktop
           arch: clang_64
-          modules: 'qtimageformats'
+          modules: 'qtimageformats qtmultimedia'
 
       - name: Configure CMake
         run: cmake -B build -DCMAKE_BUILD_TYPE=${{ env.BUILD_TYPE }}
@@ -312,7 +312,7 @@ jobs:
           host: linux
           target: desktop
           arch: linux_gcc_64
-          modules: 'qtimageformats'
+          modules: 'qtimageformats qtmultimedia'
 
       - name: Configure CMake
         run: cmake -B build -DCMAKE_BUILD_TYPE=${{ env.BUILD_TYPE }} -DCMAKE_INSTALL_PREFIX=/usr
@@ -372,15 +372,42 @@ jobs:
           cp AppDir/usr/share/icons/hicolor/256x256/apps/imagecompare.png AppDir/imagecompare.png 2>/dev/null || true
 
           # Run linuxdeployqt
-          ./linuxdeployqt-continuous-x86_64.AppImage AppDir/usr/bin/ImageCompare -appimage -qmake=$(which qmake) || true
+          ./linuxdeployqt-continuous-x86_64.AppImage AppDir/usr/bin/ImageCompare -appimage -extra-plugins=multimedia -qmake=$(which qmake) || true
 
           # Find the AppImage
           APPIMAGE_FILE=$(find . -maxdepth 1 -name "*.AppImage" -not -name "linuxdeployqt*" | head -1)
           if [ -n "$APPIMAGE_FILE" ]; then
             mv "$APPIMAGE_FILE" ImageCompare-linux-x64.AppImage
           else
-            # Fallback: package as tar.gz
-            tar czf ImageCompare-linux-x64.tar.gz -C build/src ImageCompare
+            # Include the Qt backend and its runtime libraries in the tarball, too.
+            bundle=ImageCompare-linux-x64
+            qt_libs=$(qmake -query QT_INSTALL_LIBS)
+            qt_plugins=$(qmake -query QT_INSTALL_PLUGINS)
+            mkdir -p "$bundle/lib" "$bundle/plugins"
+            cp build/src/ImageCompare "$bundle/"
+            for kind in platforms xcbglintegrations imageformats iconengines multimedia tls; do
+              if [ -d "$qt_plugins/$kind" ]; then
+                cp -LR "$qt_plugins/$kind" "$bundle/plugins/"
+              fi
+            done
+            test -d "$bundle/plugins/multimedia"
+            find "$bundle/plugins" -type f -name '*.so' -print0 |
+              xargs -0 ldd "$bundle/ImageCompare" |
+              awk -v dir="$qt_libs/" 'index($3, dir) == 1 { print $3 }' |
+              sort -u |
+              while IFS= read -r lib; do cp -L "$lib" "$bundle/lib/"; done
+            for lib in "$qt_libs"/libav*.so.* "$qt_libs"/libsw*.so.*; do
+              if [ -f "$lib" ]; then cp -L "$lib" "$bundle/lib/"; fi
+            done
+            cat > "$bundle/run-imagecompare" << 'EOF'
+          #!/bin/sh
+          dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+          export LD_LIBRARY_PATH="$dir/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          export QT_PLUGIN_PATH="$dir/plugins"
+          exec "$dir/ImageCompare" "$@"
+          EOF
+            chmod +x "$bundle/run-imagecompare"
+            tar czf ImageCompare-linux-x64.tar.gz "$bundle"
           fi
 
       - name: Upload Artifact

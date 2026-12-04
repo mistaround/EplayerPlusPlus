@@ -14,6 +14,10 @@ class QShortcut;
 class QLabel;
 class QTimer;
 class QToolButton;
+class QStackedWidget;
+class QTabBar;
+class VideoBrowserPanel;
+class VideoComparePanel;
 class FolderPanel;
 class BrowsePanel;
 class ComparePanel;
@@ -29,8 +33,8 @@ class VlmAnnotationDialog;
  *
  * Main application window with a three-panel layout:
  *   Left:   Folder management panel (FolderPanel)
- *   Center: Image browsing panel (BrowsePanel)
- *   Right:  Image comparison panel (ComparePanel)
+ *   Center: Image or video browsing
+ *   Right:  Image or video comparison
  */
 class MainWindow : public QMainWindow
 {
@@ -55,12 +59,20 @@ private:
     void showVlmAnnotationDialog();
     void showSettingsDialog();
     void copyComparisonImage();
-    void setImageFullScreen(bool enabled);
+    void setCompareFullScreen(bool enabled);
+    void setVideoPage(bool enabled);
     void togglePanel(int panelIndex);
     void saveSplitterSizes();
     void updateCompareModeActions();
 
     QSplitter *m_mainSplitter = nullptr;
+    QStackedWidget *m_browseStack = nullptr;
+    QStackedWidget *m_compareStack = nullptr;
+    QTabBar *m_pages = nullptr;
+    VideoBrowserPanel *m_videoBrowser = nullptr;
+    VideoComparePanel *m_videoCompare = nullptr;
+    QAction *m_fullScreenAction = nullptr;
+    QAction *m_magnifierAction = nullptr;
 
     // Services
     SettingsManager *m_settingsManager = nullptr;
@@ -92,7 +104,7 @@ private:
     bool m_restoreFolderPanel = false;
     bool m_restoreBrowsePanel = false;
     bool m_restoreMaximized = false;
-    bool m_imageFullScreen = false;
+    bool m_compareFullScreen = false;
     QTimer *m_copyFeedbackTimer = nullptr;
     struct CommandOverflowItem {
         QToolButton *button = nullptr;
