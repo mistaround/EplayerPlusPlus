@@ -5,17 +5,16 @@
 #include <QList>
 #include <QWidget>
 
+class QAction;
 class QAudioOutput;
 class QComboBox;
 class QGridLayout;
 class QLabel;
 class QMediaPlayer;
-class QPushButton;
 class QSlider;
 class QTimer;
-class QToolButton;
-class VideoBrowserPanel;
-class VideoViewport;
+class ZoomableImageWidget;
+struct VideoSelection;
 
 class VideoComparePanel : public QWidget
 {
@@ -23,34 +22,35 @@ class VideoComparePanel : public QWidget
 
 public:
     explicit VideoComparePanel(QWidget *parent = nullptr);
-    void addVideo(const QString &folder, const QString &path);
-    void removeFolder(const QString &folder);
-    void navigate(VideoBrowserPanel &browser, int step);
+    QWidget *playbackControls() const { return m_controls; }
+    QAction *playAction() const { return m_play; }
+    QAction *soloAction() const { return m_soloAction; }
+    void setVideos(const QList<VideoSelection> &videos);
+    void setNamesVisible(bool visible);
     void pause();
     void setFullScreenControls(bool fullScreen);
+    quint64 soloColumn() const;
 
 signals:
     void fullScreenRequested();
     void singleVideoFullScreenRequested();
-    void navigationRequested(int step);
 
 private:
+    friend class VideoViewport;
     struct Track {
-        QString folder;
+        quint64 columnId;
         QString path;
         QWidget *card;
         QLabel *title;
-        QLabel *status;
-        VideoViewport *viewport;
-        QToolButton *soloButton;
+        ZoomableImageWidget *viewport;
         QMediaPlayer *player;
         QAudioOutput *audio;
     };
 
-    void loadTrack(int index, const QString &path);
-    void removeTracks(const QString &folder, const QString &path = {});
+    Track createTrack(const VideoSelection &video);
     void rebuildGrid();
     void setSoloTrack(QMediaPlayer *player);
+    void selectTrack(QMediaPlayer *player);
     bool isActive(const Track &track) const;
     void updateControls();
     void updateAudio();
@@ -62,26 +62,25 @@ private:
     qint64 duration() const;
 
     QList<Track> m_tracks;
+    QWidget *m_controls;
     QGridLayout *m_grid;
     QLabel *m_empty;
-    QPushButton *m_play;
-    QPushButton *m_fullScreen;
-    QPushButton *m_previous;
-    QPushButton *m_next;
-    QPushButton *m_names;
+    QAction *m_play;
+    QAction *m_soloAction;
     QSlider *m_timeline;
     QLabel *m_time;
     QComboBox *m_audioTrack;
     QSlider *m_volume;
     QComboBox *m_speed;
-    QComboBox *m_zoom;
     QTimer *m_timer;
     QTimer *m_scrubTimer;
+    QMediaPlayer *m_selected = nullptr;
     QMediaPlayer *m_solo = nullptr;
     QElapsedTimer m_clock;
     QElapsedTimer m_lastSync;
     qint64 m_position = 0;
     qreal m_rate = 1.0;
+    bool m_namesVisible = false;
     bool m_resumeAfterScrub = false;
     bool m_playOnLoad = false;
 };

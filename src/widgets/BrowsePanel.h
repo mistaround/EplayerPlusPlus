@@ -35,6 +35,8 @@ class SshService;
  *   - Ctrl+Click: select image + same-index (order) images in other columns
  *   - Alt+Click: select image + filename-matched images in other columns
  */
+class QAbstractItemDelegate;
+
 class BrowsePanel : public QWidget
 {
     Q_OBJECT
@@ -75,6 +77,10 @@ public:
         QRect thumbnailImageRect(const QRect &itemRect) const;
         QRect markButtonRect(const QRect &itemRect, int categoryIndex) const;
     };
+
+    static QAbstractItemDelegate *createVideoThumbnailDelegate(int colorIndex, QWidget *view);
+    static QColor columnAccent(int index);
+    static int fileNameMatchDistance(const QString &name, const QString &candidate);
 
     /** @brief The thumbnail metrics currently in effect. */
     ThumbMetrics thumbnailMetrics() const { return m_metrics; }
@@ -207,7 +213,7 @@ private:
                               const QList<int> &matchedIndices);
     int findFileNameMatchIndex(int column,
                                const QString &targetFileName) const;
-    int levenshteinDistance(const QString &a, const QString &b) const;
+    static int levenshteinDistance(const QString &a, const QString &b);
     void ensureFileNameMatchIndex(int column, bool sourceRows) const;
     int nearestFileNameMatch(FileNameMatchIndex &index,
                              const QString &targetFileName) const;

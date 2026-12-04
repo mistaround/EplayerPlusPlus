@@ -10,7 +10,7 @@ Cross-platform desktop application for browsing and **visually diffing image fol
 
 ## Features
 
-- **Local video comparison** — switch to the video tab, add folders from the shared sidebar, then double-click MP4 or M4V videos in the side-by-side folder columns. Videos share a live-scrubbing timeline, playback speed, and zoom. Use Up or Down to switch clips, F11 for full-screen comparison, or the button on a video card to play that clip alone in full screen.
+- **Local video comparison** — switch to the video tab, add folders from the shared sidebar, then select MP4 or M4V thumbnails with the same click, Ctrl+click, and Alt+click gestures as images. Use the top toolbar for playback and live scrubbing, Up or Down to switch clips, or F11 for full-screen comparison. Select a video pane to play that clip alone with the top toolbar’s solo fullscreen command.
 - **Side-by-side browse of any number of folders** — each folder becomes a scrollable column of thumbnails, all aligned for visual comparison. Additional folders scroll horizontally instead of being capped.
 - **Three selection modes** for picking what to compare:
   - **Click** — select a single image in one column.

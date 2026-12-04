@@ -235,7 +235,14 @@ void tst_MainWindow::commandBar_overflowsCleanlyAtMinimumWindowWidth()
     QVERIFY(optionsEndSeparator != nullptr);
     auto *slider = commandBar->findChild<QSlider *>();
     QVERIFY(slider != nullptr);
-    const auto buttons = commandBar->findChildren<QToolButton *>(QStringLiteral("commandButton"));
+    auto buttons = commandBar->findChildren<QToolButton *>(QStringLiteral("commandButton"));
+    for (auto *button : commandBar->findChildren<QToolButton *>(QStringLiteral("commandButton"))) {
+        const auto name = button->defaultAction()->objectName();
+        if (name == QStringLiteral("videoPlayAction") || name == QStringLiteral("videoSoloAction")) {
+            QVERIFY(!button->isVisible());
+            buttons.removeOne(button);
+        }
+    }
 
     const int frameWidth = commandBar->width() - commandBar->contentsRect().width();
     if (wideFont) {

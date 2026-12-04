@@ -61,6 +61,8 @@ private:
     void copyComparisonImage();
     void setCompareFullScreen(bool enabled);
     void setVideoPage(bool enabled);
+    void navigateComparison(int step);
+    bool eventFilter(QObject *watched, QEvent *event) override;
     void togglePanel(int panelIndex);
     void saveSplitterSizes();
     void updateCompareModeActions();
@@ -113,6 +115,10 @@ private:
     };
 
     QWidget *m_commandBar = nullptr;
+    QList<QWidget *> m_imageOnlyCommands;
+    QList<QWidget *> m_videoOnlyCommands;
+    QAction *m_previousAction = nullptr;
+    QAction *m_nextAction = nullptr;
     QToolButton *m_commandOverflowButton = nullptr;
     QMenu *m_commandOverflowMenu = nullptr;
     QWidget *m_optionsEndSeparator = nullptr;

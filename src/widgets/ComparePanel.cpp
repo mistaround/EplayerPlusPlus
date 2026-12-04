@@ -1494,18 +1494,7 @@ ComparePanel::ImageCell ComparePanel::createCell(const QString &folderPath)
 
     cell.nameOverlayLabel = new QLabel(folderName, cell.imageContainer);
     cell.nameOverlayLabel->setObjectName(QStringLiteral("compareImageNameOverlay"));
-    cell.nameOverlayLabel->setAlignment(Qt::AlignCenter);
-    cell.nameOverlayLabel->setAttribute(Qt::WA_TransparentForMouseEvents);
-    cell.nameOverlayLabel->setTextInteractionFlags(Qt::NoTextInteraction);
-    QFont overlayFont = cell.nameOverlayLabel->font();
-    overlayFont.setPixelSize(28);
-    overlayFont.setBold(true);
-    cell.nameOverlayLabel->setFont(overlayFont);
-    cell.nameOverlayLabel->setStyleSheet(
-        "QLabel#compareImageNameOverlay { color: #C50F1F; "
-        "background-color: rgba(255, 255, 255, 215); "
-        "border: 1px solid rgba(197, 15, 31, 120); border-radius: 6px; "
-        "padding: 4px 10px; }");
+    FluentStyle::styleCompareNameLabel(cell.nameOverlayLabel);
     cell.nameOverlayLabel->hide();
 
     cellLayout->addWidget(cell.imageContainer, 1);

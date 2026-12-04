@@ -1,4 +1,6 @@
 #include "VideoBrowserPanel.h"
+#include "BrowsePanel.h"
+#include "models/ImageListModel.h"
 #include "utils/FileUtils.h"
 
 #include <QDir>
@@ -7,27 +9,54 @@
 #include <QLabel>
 #include <QListWidget>
 #include <QMediaPlayer>
+#include <QMouseEvent>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QStyle>
 #include <QTimer>
-#include <QToolButton>
+#include <QPushButton>
 #include <QVBoxLayout>
 #include <QVideoFrame>
 #include <QVideoSink>
 #include <QtConcurrentRun>
 
 #include <algorithm>
+#include <limits>
+#include <utility>
 
 namespace
 {
-constexpr int pathRole = Qt::UserRole;
-constexpr int posterDoneRole = Qt::UserRole + 1;
+constexpr int pathRole = ImageListModel::FilePathRole;
+constexpr int posterDoneRole = ImageListModel::MarkReasonRole + 1;
+
+class VideoThumbnailList : public QListWidget
+{
+public:
+    using QListWidget::QListWidget;
+    Qt::KeyboardModifiers clickModifiers() const { return m_modifiers; }
+
+protected:
+    void mouseReleaseEvent(QMouseEvent *event) override
+    {
+        m_modifiers = event->modifiers();
+        QListWidget::mouseReleaseEvent(event);
+    }
+
+private:
+    Qt::KeyboardModifiers m_modifiers = Qt::NoModifier;
+};
 }
 
 VideoBrowserPanel::VideoBrowserPanel(QWidget *parent)
     : QWidget(parent)
 {
     setObjectName(QStringLiteral("videoBrowserPanel"));
+    setStyleSheet(
+        "QWidget#videoBrowserPanel { background-color: palette(base); border: 1px solid palette(mid); border-radius: 8px; }"
+        "QScrollArea#videoFolderColumns, QWidget#compareColumnWidget { background-color: palette(base); border: none; }"
+        "QWidget#compareColumnHeader { background-color: palette(base); border-bottom: 1px solid palette(mid); }"
+        "QLabel#compareColumnHeaderLabel { color: palette(window-text); background: transparent; border: none; }"
+        "QListView#videoFolderList { background-color: palette(base); border: none; outline: none; }");
     auto *layout = new QVBoxLayout(this);
     m_scroll = new QScrollArea(this);
     m_scroll->setObjectName(QStringLiteral("videoFolderColumns"));
@@ -40,7 +69,7 @@ VideoBrowserPanel::VideoBrowserPanel(QWidget *parent)
     m_layout->setSpacing(8);
     m_scroll->setWidget(container);
     layout->addWidget(m_scroll, 1);
-    m_status = new QLabel(tr("在左侧添加本地文件夹，再双击视频"), this);
+    m_status = new QLabel(tr("在左侧添加本地文件夹，再单击视频"), this);
     m_status->setWordWrap(true);
     layout->addWidget(m_status);
 
@@ -74,46 +103,61 @@ void VideoBrowserPanel::addFolder(const QString &path)
         return;
     }
     const QString folder = QDir::cleanPath(directory.absoluteFilePath());
-    for (const auto &column : m_columns) {
-        if (column.folder == folder) {
-            m_scroll->ensureWidgetVisible(column.widget);
-            return;
-        }
-    }
-
     auto *widget = new QWidget(m_scroll->widget());
+    widget->setObjectName(QStringLiteral("compareColumnWidget"));
     widget->setMinimumWidth(150);
     auto *columnLayout = new QVBoxLayout(widget);
     columnLayout->setContentsMargins(0, 0, 0, 0);
-    auto *header = new QHBoxLayout;
-    auto *title = new QLabel(directory.fileName().isEmpty() ? folder : directory.fileName(), widget);
+    columnLayout->setSpacing(8);
+    auto *headerWidget = new QWidget(widget);
+    headerWidget->setObjectName(QStringLiteral("compareColumnHeader"));
+    auto *header = new QHBoxLayout(headerWidget);
+    header->setContentsMargins(2, 0, 0, 10);
+    auto *color = new QLabel(headerWidget);
+    color->setFixedSize(12, 12);
+    color->setStyleSheet(QStringLiteral("background: %1; border-radius: 3px; border: none;")
+                            .arg(BrowsePanel::columnAccent(m_columns.size()).name()));
+    header->addWidget(color);
+    auto *title = new QLabel(directory.fileName().isEmpty() ? folder : directory.fileName(), headerWidget);
+    title->setObjectName(QStringLiteral("compareColumnHeaderLabel"));
     title->setTextFormat(Qt::PlainText);
+    auto font = title->font();
+    font.setPointSize(12);
+    font.setWeight(QFont::DemiBold);
+    title->setFont(font);
     title->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     title->setToolTip(folder);
     header->addWidget(title, 1);
-    auto *remove = new QToolButton(widget);
-    remove->setIcon(style()->standardIcon(QStyle::SP_TitleBarCloseButton));
-    remove->setToolTip(tr("从视频对比中移除文件夹"));
+    auto *remove = new QPushButton(QStringLiteral("×"), headerWidget);
+    remove->setObjectName(QStringLiteral("compareColumnCloseButton"));
+    remove->setFixedSize(28, 28);
+    remove->setCursor(Qt::PointingHandCursor);
+    remove->setToolTip(tr("Remove from comparison"));
+    remove->setStyleSheet(
+        "QPushButton { background: transparent; border: none; padding: 0; "
+        "min-height: 0; font-size: 16px; font-weight: bold; color: palette(button-text); border-radius: 14px; }"
+        "QPushButton:hover { background: palette(mid); color: palette(window-text); }"
+        "QPushButton:pressed { background: palette(dark); color: palette(window-text); }");
     header->addWidget(remove);
-    columnLayout->addLayout(header);
+    columnLayout->addWidget(headerWidget);
 
-    auto *list = new QListWidget(widget);
+    auto *list = new VideoThumbnailList(widget);
     list->setObjectName(QStringLiteral("videoFolderList"));
-    list->setIconSize(QSize(76, 44));
+    list->setItemDelegate(BrowsePanel::createVideoThumbnailDelegate(m_columns.size(), list));
+    list->setSelectionMode(QAbstractItemView::NoSelection);
+    list->setMouseTracking(true);
+    list->setResizeMode(QListView::Adjust);
+    list->setSpacing(4);
     list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     list->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
-    list->addItem(tr("正在扫描…"));
     columnLayout->addWidget(list, 1);
     m_layout->addWidget(widget, 1);
-    m_columns.append({folder, widget, list, {}});
-    m_status->setText(tr("双击视频，加入并排对比"));
+    m_columns.append({++m_nextColumn, folder, widget, list, {}});
+    m_status->setText(tr("正在扫描视频…"));
 
-    connect(remove, &QToolButton::clicked, this, [this, widget] { removeFolder(widget); });
-    connect(list, &QListWidget::itemActivated, this, [this, folder](QListWidgetItem *item) {
-        const QString path = item->data(pathRole).toString();
-        if (!path.isEmpty()) {
-            emit videoSelected(folder, path);
-        }
+    connect(remove, &QPushButton::clicked, this, [this, widget] { removeFolder(widget); });
+    connect(list, &QListWidget::itemClicked, this, [this, list](QListWidgetItem *item) {
+        select(list, list->row(item), list->clickModifiers());
     });
 
     auto *watcher = new QFutureWatcher<QStringList>(list);
@@ -128,44 +172,144 @@ void VideoBrowserPanel::addFolder(const QString &path)
         }
         column->paths = paths;
         list->clear();
-        const QIcon playIcon = style()->standardIcon(QStyle::SP_MediaPlay);
         for (const auto &video : paths) {
-            auto *item = new QListWidgetItem(playIcon, QFileInfo(video).fileName(), list);
+            const QString name = QFileInfo(video).fileName();
+            auto *item = new QListWidgetItem(name, list);
             item->setData(pathRole, video);
+            item->setData(ImageListModel::FileNameRole, name);
             item->setToolTip(video);
         }
-        if (paths.isEmpty()) {
-            list->addItem(tr("没有 MP4 或 M4V 视频"));
-        }
+        m_status->setText(paths.isEmpty() ? tr("文件夹中没有 MP4 或 M4V 视频") : tr("单击缩略图开始对比"));
     });
     watcher->setFuture(QtConcurrent::run([folder] {
         return FileUtils::scanForImages(folder, true, {QStringLiteral("mp4"), QStringLiteral("m4v")});
     }));
 }
 
-QString VideoBrowserPanel::adjacentVideo(const QString &folder, const QString &path, int step) const
+void VideoBrowserPanel::select(QListWidget *list, int row, Qt::KeyboardModifiers modifiers)
 {
-    for (const auto &column : m_columns) {
-        if (column.folder == folder) {
-            const auto row = column.paths.indexOf(path);
-            return row >= 0 ? column.paths.value(row + step) : QString{};
+    for (auto &column : m_columns) {
+        if (column.list != list || row < 0 || row >= column.paths.size()) {
+            continue;
         }
+        if (modifiers.testFlag(Qt::ControlModifier)) {
+            applyMatch(column.id, row, false);
+        } else if (modifiers.testFlag(Qt::AltModifier)) {
+            applyMatch(column.id, row, true);
+        } else {
+            m_nameAnchor = 0;
+            selectRow(column, row, false);
+        }
+        emitSelection();
+        return;
     }
-    return {};
 }
 
-void VideoBrowserPanel::revealVideo(const QString &folder, const QString &path)
+void VideoBrowserPanel::applyMatch(quint64 anchor, int row, bool byName)
 {
-    for (const auto &column : m_columns) {
-        if (column.folder == folder) {
-            const auto row = column.paths.indexOf(path);
-            if (row >= 0) {
-                column.list->setCurrentRow(int(row));
-                column.list->scrollToItem(column.list->item(int(row)));
+    const auto source = std::find_if(m_columns.cbegin(), m_columns.cend(), [anchor](const Column &column) {
+        return column.id == anchor;
+    });
+    const QString name = QFileInfo(source->paths.at(row)).fileName();
+    const int anchorY = source->list->visualItemRect(source->list->item(row)).top();
+    m_nameAnchor = byName ? anchor : 0;
+    for (auto &column : m_columns) {
+        const int target = byName && column.id != anchor ? matchName(column, name) : row;
+        selectRow(column, target < column.paths.size() ? target : -1, false);
+        if (column.id != anchor && column.selected >= 0) {
+            auto *item = column.list->item(column.selected);
+            if (!column.list->visualItemRect(item).isValid()) {
+                column.list->scrollToItem(item, QAbstractItemView::PositionAtCenter);
             }
-            return;
+            auto *scroll = column.list->verticalScrollBar();
+            scroll->setValue(scroll->value() + column.list->visualItemRect(item).top() - anchorY);
         }
     }
+}
+
+int VideoBrowserPanel::matchName(const Column &column, const QString &name) const
+{
+    int closest = -1;
+    int bestDistance = std::numeric_limits<int>::max();
+    for (int row = 0; row < column.paths.size(); ++row) {
+        const QString candidate = QFileInfo(column.paths.at(row)).fileName();
+        if (candidate == name) {
+            return row;
+        }
+        if (m_fuzzyMatch) {
+            const int distance = BrowsePanel::fileNameMatchDistance(name, candidate);
+            if (distance < bestDistance) {
+                closest = row;
+                bestDistance = distance;
+            }
+        }
+    }
+    return closest;
+}
+
+void VideoBrowserPanel::selectRow(Column &column, int row, bool scroll)
+{
+    if (auto *old = column.list->item(column.selected)) {
+        old->setData(ImageListModel::IsSelectedRole, false);
+    }
+    column.selected = row;
+    if (auto *item = column.list->item(row)) {
+        item->setData(ImageListModel::IsSelectedRole, true);
+        column.list->setCurrentItem(item);
+        if (scroll) {
+            column.list->scrollToItem(item, QAbstractItemView::PositionAtCenter);
+        }
+    }
+}
+
+void VideoBrowserPanel::navigate(int step, quint64 onlyColumn)
+{
+    if (!onlyColumn && m_nameAnchor) {
+        for (auto &column : m_columns) {
+            if (column.id == m_nameAnchor) {
+                const int row = column.selected + step;
+                if (row >= 0 && row < column.paths.size()) {
+                    column.list->scrollToItem(column.list->item(row), QAbstractItemView::PositionAtCenter);
+                    applyMatch(column.id, row, true);
+                    emitSelection();
+                }
+                return;
+            }
+        }
+    }
+    bool changed = false;
+    for (auto &column : m_columns) {
+        if ((onlyColumn && column.id != onlyColumn) || column.selected < 0) {
+            continue;
+        }
+        const int row = column.selected + step;
+        if (row >= 0 && row < column.paths.size()) {
+            selectRow(column, row, true);
+            changed = true;
+        }
+    }
+    if (changed) {
+        if (onlyColumn) {
+            m_nameAnchor = 0;
+        }
+        emitSelection();
+    }
+}
+
+void VideoBrowserPanel::setFuzzyFileNameMatchEnabled(bool enabled)
+{
+    m_fuzzyMatch = enabled;
+}
+
+void VideoBrowserPanel::emitSelection()
+{
+    QList<VideoSelection> videos;
+    for (const auto &column : std::as_const(m_columns)) {
+        if (column.selected >= 0) {
+            videos.append({column.id, column.folder, column.paths.at(column.selected)});
+        }
+    }
+    emit selectionChanged(videos);
 }
 
 void VideoBrowserPanel::setActive(bool active)
@@ -221,13 +365,15 @@ void VideoBrowserPanel::finishPoster(const QVideoFrame &frame)
     item->setData(posterDoneRole, true);
     const QImage image = frame.toImage();
     if (!image.isNull()) {
-        item->setIcon(QPixmap::fromImage(image.scaled(item->listWidget()->iconSize(), Qt::KeepAspectRatio, Qt::SmoothTransformation)));
+        item->setData(ImageListModel::ThumbnailRole, image.scaled(QSize(320, 200), Qt::KeepAspectRatio, Qt::SmoothTransformation));
     }
     const qint64 duration = m_sampler->duration();
     if (duration > 0) {
         const qint64 seconds = duration / 1000;
-        item->setText(QStringLiteral("%1   %2:%3")
-            .arg(item->text()).arg(seconds / 60).arg(seconds % 60, 2, 10, QLatin1Char('0')));
+        const QString text = QStringLiteral("%1   %2:%3")
+            .arg(item->text()).arg(seconds / 60).arg(seconds % 60, 2, 10, QLatin1Char('0'));
+        item->setData(ImageListModel::FileNameRole, text);
+        item->setText(text);
     }
     QTimer::singleShot(0, this, [this] {
         if (!m_poster) {
@@ -254,10 +400,12 @@ void VideoBrowserPanel::removeFolder(QWidget *widget)
     if (m_poster && m_poster->listWidget() == column->list) {
         resetSampler();
     }
-    const QString folder = column->folder;
+    if (m_nameAnchor == column->id) {
+        m_nameAnchor = 0;
+    }
     m_columns.erase(column);
     m_layout->removeWidget(widget);
     widget->hide();
     widget->deleteLater();
-    emit folderRemoved(folder);
+    emitSelection();
 }

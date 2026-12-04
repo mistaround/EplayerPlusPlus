@@ -3,6 +3,7 @@
 #include <QApplication>
 #include <QPalette>
 #include <QFont>
+#include <QLabel>
 #include <QIconEngine>
 #include <QPainter>
 #include <QPainterPath>
@@ -12,6 +13,24 @@
 
 namespace FluentStyle
 {
+
+void styleCompareNameLabel(QLabel *label)
+{
+    label->setTextFormat(Qt::PlainText);
+    label->setAlignment(Qt::AlignCenter);
+    label->setAttribute(Qt::WA_TransparentForMouseEvents);
+    label->setTextInteractionFlags(Qt::NoTextInteraction);
+    QFont font = label->font();
+    font.setPixelSize(28);
+    font.setBold(true);
+    label->setFont(font);
+    label->setStyleSheet(
+        "QLabel#compareImageNameOverlay { color: #C50F1F; "
+        "background-color: rgba(255, 255, 255, 215); "
+        "border: 1px solid rgba(197, 15, 31, 120); border-radius: 6px; "
+        "padding: 4px 10px; }");
+}
+
 
 namespace
 {

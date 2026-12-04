@@ -1,26 +1,25 @@
 #include "VideoComparePanel.h"
 #include "VideoBrowserPanel.h"
+#include "ZoomableImageWidget.h"
+#include "styles/FluentStyle.h"
+
+#include <QAction>
+#include <QApplication>
 
 #include <QAudioOutput>
 #include <QComboBox>
 #include <QFileInfo>
 #include <QGridLayout>
 #include <QLabel>
+#include <QVideoFrame>
+#include <QVideoSink>
+#include <QVBoxLayout>
 #include <QMediaPlayer>
-#include <QPushButton>
-#include <QResizeEvent>
-#include <QScrollArea>
-#include <QScrollBar>
-#include <QSet>
-#include <QSettings>
 #include <QShortcut>
 #include <QSignalBlocker>
 #include <QSlider>
-#include <QStyle>
-#include <QToolButton>
 #include <QTimer>
 #include <QUrl>
-#include <QVideoWidget>
 
 #include <algorithm>
 #include <cmath>
@@ -44,46 +43,53 @@ QString playbackTime(qint64 ms)
 }
 }
 
-class VideoViewport : public QScrollArea
+class VideoViewport : public ZoomableImageWidget
 {
 public:
-    explicit VideoViewport(QWidget *parent)
-        : QScrollArea(parent), m_video(new QVideoWidget)
+    VideoViewport(QWidget *parent, QMediaPlayer *player, VideoComparePanel *panel)
+        : ZoomableImageWidget(parent)
     {
-        setFrameShape(QFrame::NoFrame);
-        setAlignment(Qt::AlignCenter);
-        setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-        setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-        setBackgroundRole(QPalette::Shadow);
-        setWidget(m_video);
-        m_video->setMinimumSize(0, 0);
-    }
-
-    QVideoWidget *video() const { return m_video; }
-
-    void setZoom(int percent)
-    {
-        m_zoom = percent;
-        resizeVideo();
+        setObjectName(QStringLiteral("videoViewport"));
+        setMinimumSize(0, 0);
+        auto *sink = new QVideoSink(this);
+        player->setVideoSink(sink);
+        connect(sink, &QVideoSink::videoFrameChanged, this, [this](const QVideoFrame &frame) {
+            if (frame.isValid()) {
+                m_frame = frame;
+                update();
+            }
+        });
+        connect(player, &QMediaPlayer::sourceChanged, this, [this] {
+            m_frame = {};
+            resetView();
+            setText(tr("正在加载…"));
+        });
+        connect(player, &QMediaPlayer::errorOccurred, this, [this](QMediaPlayer::Error, const QString &error) {
+            m_frame = {};
+            setText(tr("无法播放：%1").arg(error));
+        });
+        // Setting focus on click also selects this card for the command bar.
+        connect(qApp, &QApplication::focusChanged, this, [this, player, panel](QWidget *, QWidget *now) {
+            if (now == this) {
+                panel->selectTrack(player);
+            }
+        });
     }
 
 protected:
-    void resizeEvent(QResizeEvent *event) override
+    void paintEvent(QPaintEvent *event) override
     {
-        QScrollArea::resizeEvent(event);
-        resizeVideo();
+        if (m_frame.isValid()) {
+            const QImage image = std::exchange(m_frame, QVideoFrame{}).toImage();
+            if (!image.isNull()) {
+                setImage(image, false);
+            }
+        }
+        ZoomableImageWidget::paintEvent(event);
     }
 
 private:
-    void resizeVideo()
-    {
-        m_video->resize(viewport()->size() * (m_zoom / 100.0));
-        horizontalScrollBar()->setValue(horizontalScrollBar()->maximum() / 2);
-        verticalScrollBar()->setValue(verticalScrollBar()->maximum() / 2);
-    }
-
-    QVideoWidget *m_video;
-    int m_zoom = 100;
+    QVideoFrame m_frame;
 };
 
 VideoComparePanel::VideoComparePanel(QWidget *parent)
@@ -91,80 +97,68 @@ VideoComparePanel::VideoComparePanel(QWidget *parent)
 {
     setObjectName(QStringLiteral("videoComparePanel"));
     setFocusPolicy(Qt::StrongFocus);
+    setStyleSheet(
+        "QWidget#videoComparePanel { background-color: palette(base); border: 1px solid palette(mid); border-radius: 8px; }");
     auto *layout = new QVBoxLayout(this);
+    layout->setContentsMargins(16, 16, 16, 16);
     auto *canvas = new QWidget(this);
     m_grid = new QGridLayout(canvas);
     m_grid->setContentsMargins(0, 0, 0, 0);
-    m_empty = new QLabel(tr("从视频列表双击打开视频"), canvas);
+    m_empty = new QLabel(tr("点击缩略图\n开始对比"), canvas);
     m_empty->setAlignment(Qt::AlignCenter);
     m_grid->addWidget(m_empty, 0, 0);
     layout->addWidget(canvas, 1);
 
-    auto *controls = new QHBoxLayout;
-    m_play = new QPushButton(tr("播放"), this);
-    m_play->setObjectName(QStringLiteral("videoPlayButton"));
-    m_timeline = new QSlider(Qt::Horizontal, this);
+    m_controls = new QWidget(this);
+    m_controls->hide();
+    auto *controls = new QHBoxLayout(m_controls);
+    controls->setContentsMargins(0, 0, 0, 0);
+    controls->setSpacing(4);
+
+    m_play = new QAction(tr("播放"), this);
+    m_play->setObjectName(QStringLiteral("videoPlayAction"));
+    m_play->setToolTip(tr("播放或暂停（空格）"));
+    m_soloAction = new QAction(tr("单路全屏"), this);
+    m_soloAction->setObjectName(QStringLiteral("videoSoloAction"));
+    m_soloAction->setToolTip(tr("全屏播放当前选中的视频"));
+
+    m_timeline = new QSlider(Qt::Horizontal, m_controls);
     m_timeline->setObjectName(QStringLiteral("videoTimeline"));
     m_timeline->setAccessibleName(tr("视频进度"));
     m_timeline->setTracking(false);
     m_timeline->setSingleStep(1000);
     m_timeline->setPageStep(5000);
-    m_time = new QLabel(this);
-    m_audioTrack = new QComboBox(this);
-    m_audioTrack->setObjectName(QStringLiteral("videoAudioSource"));
-    m_audioTrack->setAccessibleName(tr("音频来源"));
-    m_audioTrack->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    m_audioTrack->setMinimumContentsLength(9);
-    m_audioTrack->addItem(tr("静音"));
-    m_volume = new QSlider(Qt::Horizontal, this);
-    m_volume->setAccessibleName(tr("音量"));
-    m_volume->setRange(0, 100);
-    m_volume->setValue(75);
-    m_volume->setFixedWidth(74);
-    m_fullScreen = new QPushButton(tr("全屏"), this);
-    m_fullScreen->setObjectName(QStringLiteral("videoFullScreen"));
-    m_fullScreen->setToolTip(tr("全屏（F11）"));
-    for (QWidget *control : QList<QWidget *>{m_play, m_timeline, m_time, m_audioTrack, m_volume}) {
-        controls->addWidget(control, control == m_timeline ? 1 : 0);
-    }
-    layout->addLayout(controls);
+    m_timeline->setMinimumWidth(90);
+    m_time = new QLabel(m_controls);
+    m_time->setObjectName(QStringLiteral("valuePill"));
 
-    auto *options = new QHBoxLayout;
-    m_previous = new QPushButton(tr("上一个"), this);
-    m_previous->setObjectName(QStringLiteral("previousVideo"));
-    m_previous->setToolTip(tr("上一个（↑）"));
-    m_next = new QPushButton(tr("下一个"), this);
-    m_next->setObjectName(QStringLiteral("nextVideo"));
-    m_next->setToolTip(tr("下一个（↓）"));
-    m_speed = new QComboBox(this);
+    m_speed = new QComboBox(m_controls);
     m_speed->setObjectName(QStringLiteral("videoPlaybackSpeed"));
     m_speed->setAccessibleName(tr("播放倍速"));
+    m_speed->setToolTip(tr("播放倍速"));
     for (qreal rate : {0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0}) {
         m_speed->addItem(QStringLiteral("%1×").arg(rate), rate);
     }
     m_speed->setCurrentIndex(m_speed->findData(m_rate));
-    m_zoom = new QComboBox(this);
-    m_zoom->setObjectName(QStringLiteral("videoZoom"));
-    m_zoom->setAccessibleName(tr("画面缩放"));
-    for (int percent : {50, 75, 100, 125, 150, 200, 300, 400}) {
-        m_zoom->addItem(QStringLiteral("%1%").arg(percent), percent);
+
+    m_audioTrack = new QComboBox(m_controls);
+    m_audioTrack->setObjectName(QStringLiteral("videoAudioSource"));
+    m_audioTrack->setAccessibleName(tr("音频来源"));
+    m_audioTrack->setToolTip(tr("音频来源"));
+    m_audioTrack->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    m_audioTrack->setMinimumContentsLength(6);
+    m_audioTrack->setMaximumWidth(130);
+    m_audioTrack->addItem(tr("静音"));
+    m_volume = new QSlider(Qt::Horizontal, m_controls);
+    m_volume->setAccessibleName(tr("音量"));
+    m_volume->setToolTip(tr("音量"));
+    m_volume->setRange(0, 100);
+    m_volume->setValue(75);
+    m_volume->setFixedWidth(56);
+
+    for (QWidget *control : QList<QWidget *>{m_timeline, m_time, m_speed, m_audioTrack, m_volume}) {
+        controls->addWidget(control, control == m_timeline ? 1 : 0);
     }
-    m_zoom->setCurrentIndex(m_zoom->findData(100));
-    m_names = new QPushButton(tr("名称标注"), this);
-    m_names->setObjectName(QStringLiteral("videoNames"));
-    m_names->setCheckable(true);
-    m_names->setChecked(QSettings().value(QStringLiteral("video/show_names"), true).toBool());
-    options->addWidget(m_previous);
-    options->addWidget(m_next);
-    options->addSpacing(8);
-    options->addWidget(new QLabel(tr("倍速"), this));
-    options->addWidget(m_speed);
-    options->addWidget(new QLabel(tr("缩放"), this));
-    options->addWidget(m_zoom);
-    options->addStretch();
-    options->addWidget(m_names);
-    options->addWidget(m_fullScreen);
-    layout->addLayout(options);
 
     m_timer = new QTimer(this);
     m_timer->setInterval(100);
@@ -173,10 +167,15 @@ VideoComparePanel::VideoComparePanel(QWidget *parent)
     m_scrubTimer->setInterval(45);
     connect(m_timer, &QTimer::timeout, this, &VideoComparePanel::tick);
     connect(m_scrubTimer, &QTimer::timeout, this, [this] { seek(m_timeline->sliderPosition()); });
-    connect(m_play, &QPushButton::clicked, this, &VideoComparePanel::togglePlayback);
-    connect(m_fullScreen, &QPushButton::clicked, this, &VideoComparePanel::fullScreenRequested);
-    connect(m_previous, &QPushButton::clicked, this, [this] { emit navigationRequested(-1); });
-    connect(m_next, &QPushButton::clicked, this, [this] { emit navigationRequested(1); });
+    connect(m_play, &QAction::triggered, this, &VideoComparePanel::togglePlayback);
+    connect(m_soloAction, &QAction::triggered, this, [this] {
+        if (m_solo) {
+            emit fullScreenRequested();
+        } else if (m_selected) {
+            setSoloTrack(m_selected);
+            emit singleVideoFullScreenRequested();
+        }
+    });
     connect(m_timeline, &QSlider::valueChanged, this, [this](int position) {
         if (!m_timeline->isSliderDown() && position != m_position) {
             seek(position);
@@ -215,18 +214,6 @@ VideoComparePanel::VideoComparePanel(QWidget *parent)
             track.player->setPlaybackRate(m_rate);
         }
     });
-    connect(m_zoom, &QComboBox::currentIndexChanged, this, [this] {
-        for (const auto &track : m_tracks) {
-            track.viewport->setZoom(m_zoom->currentData().toInt());
-        }
-    });
-    connect(m_names, &QPushButton::toggled, this, [this](bool visible) {
-        QSettings().setValue(QStringLiteral("video/show_names"), visible);
-        for (const auto &track : m_tracks) {
-            track.title->setVisible(visible);
-        }
-    });
-
     auto *playShortcut = new QShortcut(QKeySequence(Qt::Key_Space), this);
     playShortcut->setContext(Qt::WidgetWithChildrenShortcut);
     connect(playShortcut, &QShortcut::activated, this, &VideoComparePanel::togglePlayback);
@@ -240,161 +227,196 @@ VideoComparePanel::VideoComparePanel(QWidget *parent)
     updateControls();
 }
 
-void VideoComparePanel::addVideo(const QString &folder, const QString &path)
+VideoComparePanel::Track VideoComparePanel::createTrack(const VideoSelection &video)
 {
-    if (std::any_of(m_tracks.cbegin(), m_tracks.cend(), [&](const Track &track) {
-            return track.folder == folder && track.path == path;
-        })) {
-        return;
-    }
-    pause();
-
     auto *card = new QWidget(this);
-    auto *layout = new QVBoxLayout(card);
-    layout->setContentsMargins(0, 0, 0, 0);
-    auto *title = new QLabel(card);
-    title->setObjectName(QStringLiteral("videoTitle"));
-    title->setTextFormat(Qt::PlainText);
-    title->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
-    title->setVisible(m_names->isChecked());
-    auto *header = new QHBoxLayout;
-    header->addWidget(title, 1);
-    auto *solo = new QToolButton(card);
-    solo->setObjectName(QStringLiteral("soloVideoButton"));
-    solo->setText(tr("单路全屏"));
-    header->addWidget(solo);
-    auto *remove = new QToolButton(card);
-    remove->setIcon(style()->standardIcon(QStyle::SP_TitleBarCloseButton));
-    remove->setToolTip(tr("移除此视频"));
-    remove->setAccessibleName(tr("移除此视频"));
-    remove->setObjectName(QStringLiteral("removeVideoButton"));
-    header->addWidget(remove);
-    layout->addLayout(header);
-    auto *viewport = new VideoViewport(card);
-    viewport->setZoom(m_zoom->currentData().toInt());
-    layout->addWidget(viewport, 1);
-    auto *status = new QLabel(card);
-    status->setTextFormat(Qt::PlainText);
-    status->setWordWrap(true);
-    layout->addWidget(status);
+    card->setObjectName(QStringLiteral("videoCard"));
+    auto *layout = new QGridLayout(card);
+    layout->setContentsMargins(2, 2, 2, 2);
     auto *player = new QMediaPlayer(card);
     auto *audio = new QAudioOutput(card);
     audio->setMuted(true);
     player->setAudioOutput(audio);
-    player->setVideoOutput(viewport->video());
     player->setPlaybackRate(m_rate);
-    m_tracks.append({folder, path, card, title, status, viewport, solo, player, audio});
-    connect(remove, &QToolButton::clicked, this, [this, player] {
+    auto *viewport = new VideoViewport(card, player, this);
+    layout->addWidget(viewport, 0, 0);
+    auto *overlay = new QWidget(card);
+    overlay->setAttribute(Qt::WA_TransparentForMouseEvents);
+    auto *annotationLayout = new QVBoxLayout(overlay);
+    annotationLayout->setContentsMargins(12, 12, 12, 0);
+    auto *title = new QLabel(overlay);
+    title->setFixedHeight(52);
+    title->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    title->setObjectName(QStringLiteral("compareImageNameOverlay"));
+    FluentStyle::styleCompareNameLabel(title);
+    annotationLayout->addWidget(title);
+    annotationLayout->addStretch();
+    layout->addWidget(overlay, 0, 0);
+    title->setVisible(m_namesVisible);
+
+    connect(viewport, &ZoomableImageWidget::zoomChanged, this, [this, viewport](double factor, QPointF anchor) {
+        if (QApplication::keyboardModifiers().testFlag(Qt::ControlModifier)) {
+            return;
+        }
         for (const auto &track : std::as_const(m_tracks)) {
-            if (track.player == player) {
-                const QString folder = track.folder;
-                const QString path = track.path;
-                removeTracks(folder, path);
-                return;
+            if (track.viewport != viewport) {
+                track.viewport->setZoomLevel(factor, anchor);
+                track.viewport->setNormalizedPan(viewport->normalizedPan());
             }
         }
     });
-    connect(solo, &QToolButton::clicked, this, [this, player] {
-        if (m_solo == player) {
-            emit fullScreenRequested();
-        } else {
-            setSoloTrack(player);
-            emit singleVideoFullScreenRequested();
+    connect(viewport, &ZoomableImageWidget::panChanged, this, [this, viewport](QPointF offset) {
+        if (QApplication::keyboardModifiers().testFlag(Qt::ControlModifier)) {
+            return;
+        }
+        for (const auto &track : std::as_const(m_tracks)) {
+            if (track.viewport != viewport) {
+                track.viewport->setNormalizedPan(offset);
+            }
         }
     });
-
+    connect(viewport, &ZoomableImageWidget::viewReset, this, [this] {
+        if (QApplication::keyboardModifiers().testFlag(Qt::ControlModifier)) {
+            return;
+        }
+        for (const auto &track : std::as_const(m_tracks)) {
+            track.viewport->resetView();
+        }
+    });
     connect(player, &QMediaPlayer::durationChanged, this, &VideoComparePanel::updateControls);
     connect(player, &QMediaPlayer::seekableChanged, this, &VideoComparePanel::updateControls);
-    connect(player, &QMediaPlayer::mediaStatusChanged, this, [this, player, status](QMediaPlayer::MediaStatus state) {
+    connect(player, &QMediaPlayer::mediaStatusChanged, this, [this, player](QMediaPlayer::MediaStatus state) {
         if (state == QMediaPlayer::LoadedMedia) {
-            status->hide();
             player->setPosition(qMin(groupPosition(), player->duration()));
             if (m_playOnLoad && duration() > 0) {
                 startPlayback();
             } else if ((!m_solo || player == m_solo) && m_clock.isValid()) {
                 tick();
+            } else {
+                player->pause();
             }
         }
         updateControls();
     });
-    connect(player, &QMediaPlayer::errorOccurred, this, [this, status](QMediaPlayer::Error error, const QString &message) {
-        if (error != QMediaPlayer::NoError) {
-            status->setText(tr("无法播放：%1").arg(message));
-            status->show();
-            updateControls();
-        }
+    return {video.columnId, {}, card, title, viewport, player, audio};
+}
+
+void VideoComparePanel::setVideos(const QList<VideoSelection> &videos)
+{
+    const bool same = videos.size() == m_tracks.size() &&
+        std::equal(videos.cbegin(), videos.cend(), m_tracks.cbegin(),
+                   [](const VideoSelection &video, const Track &track) {
+        return video.columnId == track.columnId && video.path == track.path &&
+               track.player->error() == QMediaPlayer::NoError;
     });
-
-    m_audioTrack->addItem(trackTitle(folder, path));
-    if (m_tracks.size() == 1) {
-        m_audioTrack->setCurrentIndex(1);
-    }
-    rebuildGrid();
-    loadTrack(int(m_tracks.size()) - 1, path);
-    updateAudio();
-    updateControls();
-}
-
-void VideoComparePanel::loadTrack(int index, const QString &path)
-{
-    auto &track = m_tracks[index];
-    track.path = path;
-    const QString title = trackTitle(track.folder, path);
-    track.title->setText(title);
-    track.title->setToolTip(path);
-    track.status->setText(tr("正在加载…"));
-    track.status->show();
-    m_audioTrack->setItemText(index + 1, title);
-    track.player->setSource(QUrl::fromLocalFile(path));
-}
-
-void VideoComparePanel::navigate(VideoBrowserPanel &browser, int step)
-{
-    QStringList destinations;
-    QSet<QString> foldersAtBoundary;
-    for (const auto &track : std::as_const(m_tracks)) {
-        const QString path = isActive(track) ? browser.adjacentVideo(track.folder, track.path, step) : QString{};
-        destinations.append(path);
-        if (path.isEmpty()) {
-            foldersAtBoundary.insert(track.folder);
-        }
-    }
-
-    bool changed = false;
-    const bool resume = m_clock.isValid();
-    for (int i = 0; i < m_tracks.size(); ++i) {
-        auto &track = m_tracks[i];
-        const QString &path = destinations[i];
-        if (path.isEmpty() || (!m_solo && foldersAtBoundary.contains(track.folder))) {
-            continue;
-        }
-        if (!changed) {
-            pause();
-            changed = true;
-        }
-        const auto other = std::find_if(m_tracks.cbegin(), m_tracks.cend(), [&](const Track &entry) {
-            return entry.folder == track.folder && entry.path == path;
-        });
-        if (m_solo && other != m_tracks.cend()) {
-            setSoloTrack(other->player);
-            browser.revealVideo(track.folder, path);
-            break;
-        }
-        loadTrack(i, path);
-        browser.revealVideo(track.folder, path);
-    }
-    if (!changed) {
+    if (same) {
         return;
     }
 
+    const bool resume = m_clock.isValid() || m_playOnLoad;
+    const int audioIndex = m_audioTrack->currentIndex() - 1;
+    auto *audioPlayer = audioIndex >= 0 ? m_tracks.at(audioIndex).player : nullptr;
+    const bool wasEmpty = m_tracks.isEmpty();
+    pause();
+
+    QList<Track> previous;
+    previous.swap(m_tracks);
+    for (const auto &video : videos) {
+        const auto it = std::find_if(previous.begin(), previous.end(), [&video](const Track &track) {
+            return track.columnId == video.columnId;
+        });
+        if (it == previous.end()) {
+            m_tracks.append(createTrack(video));
+        } else {
+            m_tracks.append(*it);
+            previous.erase(it);
+        }
+    }
+    const bool leaveSolo = m_solo && std::any_of(previous.cbegin(), previous.cend(), [this](const Track &track) {
+        return track.player == m_solo;
+    });
+    if (leaveSolo) {
+        m_solo = nullptr;
+    }
+    for (const auto &track : std::as_const(previous)) {
+        track.player->stop();
+        track.card->hide();
+        track.card->deleteLater();
+    }
+
+    const QSignalBlocker block(m_audioTrack);
+    m_audioTrack->clear();
+    m_audioTrack->addItem(tr("静音"));
+    int newAudioIndex = wasEmpty && !m_tracks.isEmpty() ? 1 : 0;
+    m_position = 0;
+    for (int i = 0; i < m_tracks.size(); ++i) {
+        auto &track = m_tracks[i];
+        const auto &video = videos.at(i);
+        m_audioTrack->addItem(trackTitle(video.folder, video.path));
+        if (track.player == audioPlayer) {
+            newAudioIndex = i + 1;
+        }
+        if (track.path != video.path || track.player->error() != QMediaPlayer::NoError) {
+            track.path = video.path;
+            track.title->setText(QFileInfo(video.folder).fileName().isEmpty()
+                                 ? video.folder : QFileInfo(video.folder).fileName());
+            track.viewport->setToolTip(video.path);
+            if (track.player->source() == QUrl::fromLocalFile(video.path)) {
+                track.player->setSource({});
+            }
+            track.player->setSource(QUrl::fromLocalFile(video.path));
+        }
+    }
+    m_audioTrack->setCurrentIndex(newAudioIndex);
+
+    if (std::none_of(m_tracks.cbegin(), m_tracks.cend(), [this](const Track &track) {
+            return track.player == m_selected;
+        })) {
+        m_selected = m_tracks.isEmpty() ? nullptr : m_tracks.first().player;
+    }
+    selectTrack(m_selected);
+    rebuildGrid();
+    updateAudio();
     seek(0);
-    if (resume) {
+    if (leaveSolo) {
+        emit fullScreenRequested();
+    }
+    if (resume && !m_tracks.isEmpty()) {
         if (duration() > 0) {
             startPlayback();
         } else {
             m_playOnLoad = true;
         }
     }
+}
+
+void VideoComparePanel::setNamesVisible(bool visible)
+{
+    m_namesVisible = visible;
+    for (const auto &track : std::as_const(m_tracks)) {
+        track.title->setVisible(visible);
+    }
+}
+
+void VideoComparePanel::selectTrack(QMediaPlayer *player)
+{
+    m_selected = player;
+    for (const auto &track : std::as_const(m_tracks)) {
+        track.card->setStyleSheet(track.player == player && m_tracks.size() > 1
+            ? QStringLiteral("QWidget#videoCard { background-color: palette(link); }")
+            : QString{});
+    }
+    updateControls();
+}
+
+quint64 VideoComparePanel::soloColumn() const
+{
+    for (const auto &track : std::as_const(m_tracks)) {
+        if (track.player == m_solo) {
+            return track.columnId;
+        }
+    }
+    return 0;
 }
 
 void VideoComparePanel::setSoloTrack(QMediaPlayer *player)
@@ -419,41 +441,6 @@ bool VideoComparePanel::isActive(const Track &track) const
     return !m_solo || m_solo == track.player;
 }
 
-void VideoComparePanel::removeFolder(const QString &folder)
-{
-    removeTracks(folder);
-}
-
-void VideoComparePanel::removeTracks(const QString &folder, const QString &path)
-{
-    bool removed = false;
-    for (int i = m_tracks.size() - 1; i >= 0; --i) {
-        const auto &candidate = m_tracks[i];
-        if (candidate.folder != folder || (!path.isEmpty() && candidate.path != path)) {
-            continue;
-        }
-        if (!removed) {
-            pause();
-            removed = true;
-        }
-        const Track track = m_tracks.takeAt(i);
-        if (m_solo == track.player) {
-            m_solo = nullptr;
-            emit fullScreenRequested();
-        }
-        m_audioTrack->removeItem(i + 1);
-        track.player->stop();
-        track.card->hide();
-        track.card->deleteLater();
-    }
-    if (!removed) {
-        return;
-    }
-    updateAudio();
-    rebuildGrid();
-    seek(m_position);
-}
-
 void VideoComparePanel::rebuildGrid()
 {
     while (auto *item = m_grid->takeAt(0)) {
@@ -468,7 +455,6 @@ void VideoComparePanel::rebuildGrid()
     for (const auto &track : std::as_const(m_tracks)) {
         const bool active = isActive(track);
         track.card->setVisible(active);
-        track.soloButton->setText(m_solo == track.player ? tr("返回对比") : tr("单路全屏"));
         if (active) {
             m_grid->addWidget(track.card, cell / columns, cell % columns);
             ++cell;
@@ -588,8 +574,8 @@ void VideoComparePanel::updateControls()
     }
     m_timeline->setEnabled(end > 0);
     m_play->setEnabled(end > 0);
-    m_previous->setEnabled(!m_tracks.isEmpty());
-    m_next->setEnabled(!m_tracks.isEmpty());
+    m_soloAction->setEnabled(m_selected != nullptr);
+    m_soloAction->setText(m_solo ? tr("返回对比") : tr("单路全屏"));
     m_play->setText(m_clock.isValid() ? tr("暂停") : tr("播放"));
 }
 
@@ -607,7 +593,8 @@ void VideoComparePanel::updateAudio()
 
 void VideoComparePanel::setFullScreenControls(bool fullScreen)
 {
-    m_fullScreen->setText(fullScreen ? tr("退出全屏") : tr("全屏"));
+    const int margin = fullScreen ? 0 : 16;
+    layout()->setContentsMargins(margin, margin, margin, margin);
     if (!fullScreen && m_solo) {
         setSoloTrack(nullptr);
     }
