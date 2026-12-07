@@ -11,6 +11,8 @@
 #include <QFileInfo>
 #include <QGridLayout>
 #include <QLabel>
+#include <QLocale>
+#include <QMediaMetaData>
 #include <QVideoFrame>
 #include <QVideoSink>
 #include <QVBoxLayout>
@@ -47,7 +49,7 @@ class VideoViewport : public ZoomableImageWidget
 {
 public:
     VideoViewport(QWidget *parent, QMediaPlayer *player, VideoComparePanel *panel)
-        : ZoomableImageWidget(parent)
+        : ZoomableImageWidget(parent), m_player(player)
     {
         setObjectName(QStringLiteral("videoViewport"));
         setMinimumSize(0, 0);
@@ -56,14 +58,30 @@ public:
         connect(sink, &QVideoSink::videoFrameChanged, this, [this](const QVideoFrame &frame) {
             if (frame.isValid()) {
                 m_frame = frame;
+                const QSize size = frame.size();
+#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+                const qreal frameRate = frame.streamFrameRate();
+#else
+                const qreal frameRate = frame.surfaceFormat().frameRate();
+#endif
+                if (m_frameSize != size || m_frameRate != frameRate) {
+                    m_frameSize = size;
+                    m_frameRate = frameRate;
+                    refreshInformation();
+                }
                 update();
             }
         });
-        connect(player, &QMediaPlayer::sourceChanged, this, [this] {
+        connect(player, &QMediaPlayer::sourceChanged, this, [this](const QUrl &source) {
             m_frame = {};
+            m_frameSize = {};
+            m_frameRate = 0;
+            m_fileCreated = source.isLocalFile() ? QFileInfo(source.toLocalFile()).birthTime() : QDateTime{};
+            setMediaInformation({});
             resetView();
             setText(tr("正在加载…"));
         });
+        connect(player, &QMediaPlayer::metaDataChanged, this, [this] { refreshInformation(); });
         connect(player, &QMediaPlayer::errorOccurred, this, [this](QMediaPlayer::Error, const QString &error) {
             m_frame = {};
             setText(tr("无法播放：%1").arg(error));
@@ -74,6 +92,12 @@ public:
                 panel->selectTrack(player);
             }
         });
+    }
+
+    void setInformationVisible(bool visible)
+    {
+        m_informationVisible = visible;
+        refreshInformation();
     }
 
 protected:
@@ -89,7 +113,55 @@ protected:
     }
 
 private:
+    void refreshInformation()
+    {
+        if (!m_informationVisible || m_player->source().isEmpty()) {
+            setMediaInformation({});
+            return;
+        }
+
+        const QMediaMetaData container = m_player->metaData();
+        const auto tracks = m_player->videoTracks();
+        const QMediaMetaData stream = tracks.value(m_player->activeVideoTrack());
+        QSize resolution = stream.value(QMediaMetaData::Resolution).toSize();
+        if (resolution.isEmpty()) {
+            resolution = container.value(QMediaMetaData::Resolution).toSize();
+        }
+        if (resolution.isEmpty()) {
+            resolution = m_frameSize;
+        }
+        qreal fps = stream.value(QMediaMetaData::VideoFrameRate).toReal();
+        if (!(fps > 0)) {
+            fps = container.value(QMediaMetaData::VideoFrameRate).toReal();
+        }
+        if (!(fps > 0)) {
+            fps = m_frameRate;
+        }
+        QDateTime created = container.value(QMediaMetaData::Date).toDateTime();
+        if (!created.isValid()) {
+            created = stream.value(QMediaMetaData::Date).toDateTime();
+        }
+        const bool fromFile = !created.isValid() && m_fileCreated.isValid();
+        if (fromFile) {
+            created = m_fileCreated;
+        }
+        const auto locale = QLocale();
+        setMediaInformation({
+            tr("视频信息"),
+            tr("分辨率 %1").arg(resolution.isEmpty() ? tr("未知") :
+                QStringLiteral("%1 × %2").arg(resolution.width()).arg(resolution.height())),
+            tr("帧率 %1").arg(fps > 0 && std::isfinite(fps) ? tr("%1 fps").arg(locale.toString(fps, 'g', 6)) : tr("未知")),
+            (fromFile ? tr("文件创建时间 %1") : tr("创建时间 %1")).arg(created.isValid()
+                ? locale.toString(created.toLocalTime(), QStringLiteral("yyyy-MM-dd HH:mm:ss")) : tr("未知"))
+        });
+    }
+
+    QMediaPlayer *m_player;
     QVideoFrame m_frame;
+    QSize m_frameSize;
+    qreal m_frameRate = 0;
+    QDateTime m_fileCreated;
+    bool m_informationVisible = false;
 };
 
 VideoComparePanel::VideoComparePanel(QWidget *parent)
@@ -253,6 +325,22 @@ VideoComparePanel::Track VideoComparePanel::createTrack(const VideoSelection &vi
     annotationLayout->addStretch();
     layout->addWidget(overlay, 0, 0);
     title->setVisible(m_namesVisible);
+    viewport->setInformationTopInset(m_namesVisible ? 64 : 0);
+    viewport->setInformationVisible(m_informationVisible);
+    viewport->setMagnifierEnabled(m_magnifierEnabled);
+    viewport->setMagnifierParameters(m_magnification, m_magnifierSize);
+    connect(viewport, &ZoomableImageWidget::magnifierAnchorChanged, this, [this, viewport](QPointF anchor, bool active) {
+        if (active && m_magnifierEnabled) {
+            m_magnifierSource = viewport;
+            setMagnifierAnchor(anchor);
+        } else if (!active && m_magnifierSource == viewport) {
+            setMagnifierAnchor(std::nullopt);
+        }
+    });
+    connect(viewport, &ZoomableImageWidget::magnifierParametersChanged, this, [this](double magnification, double size) {
+        setMagnifierParameters(magnification, size);
+        emit magnifierParametersChanged(magnification, size);
+    });
 
     connect(viewport, &ZoomableImageWidget::zoomChanged, this, [this, viewport](double factor, QPointF anchor) {
         if (QApplication::keyboardModifiers().testFlag(Qt::ControlModifier)) {
@@ -313,6 +401,7 @@ void VideoComparePanel::setVideos(const QList<VideoSelection> &videos)
         return;
     }
 
+    setMagnifierAnchor(std::nullopt);
     const bool resume = m_clock.isValid() || m_playOnLoad;
     const int audioIndex = m_audioTrack->currentIndex() - 1;
     auto *audioPlayer = audioIndex >= 0 ? m_tracks.at(audioIndex).player : nullptr;
@@ -395,6 +484,45 @@ void VideoComparePanel::setNamesVisible(bool visible)
     m_namesVisible = visible;
     for (const auto &track : std::as_const(m_tracks)) {
         track.title->setVisible(visible);
+        track.viewport->setInformationTopInset(visible ? 64 : 0);
+    }
+}
+
+void VideoComparePanel::setVideoInformationVisible(bool visible)
+{
+    m_informationVisible = visible;
+    for (const auto &track : std::as_const(m_tracks)) {
+        track.viewport->setInformationVisible(visible);
+    }
+}
+
+void VideoComparePanel::setMagnifierEnabled(bool enabled)
+{
+    m_magnifierEnabled = enabled;
+    if (!enabled) {
+        setMagnifierAnchor(std::nullopt);
+    }
+    for (const auto &track : std::as_const(m_tracks)) {
+        track.viewport->setMagnifierEnabled(enabled);
+    }
+}
+
+void VideoComparePanel::setMagnifierParameters(double magnification, double size)
+{
+    m_magnification = magnification;
+    m_magnifierSize = size;
+    for (const auto &track : std::as_const(m_tracks)) {
+        track.viewport->setMagnifierParameters(magnification, size);
+    }
+}
+
+void VideoComparePanel::setMagnifierAnchor(std::optional<QPointF> anchor)
+{
+    if (!anchor) {
+        m_magnifierSource = nullptr;
+    }
+    for (const auto &track : std::as_const(m_tracks)) {
+        track.viewport->setMagnifierAnchor(anchor);
     }
 }
 
@@ -422,6 +550,7 @@ quint64 VideoComparePanel::soloColumn() const
 void VideoComparePanel::setSoloTrack(QMediaPlayer *player)
 {
     const qint64 position = groupPosition();
+    setMagnifierAnchor(std::nullopt);
     m_solo = player;
     for (const auto &track : std::as_const(m_tracks)) {
         if (!isActive(track)) {

@@ -2,6 +2,7 @@
 #define IMAGEINFORMATION_H
 
 #include <QByteArray>
+#include <QDateTime>
 #include <QImage>
 #include <QStringList>
 
@@ -10,6 +11,8 @@
 struct ImageInformation
 {
     QStringList exifLines;
+    QDateTime creationTime;
+    bool creationTimeFromFile = false;
     std::array<std::array<quint64, 256>, 3> histogram{};
 };
 

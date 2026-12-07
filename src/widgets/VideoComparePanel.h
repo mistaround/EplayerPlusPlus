@@ -5,6 +5,8 @@
 #include <QList>
 #include <QWidget>
 
+#include <optional>
+
 class QAction;
 class QAudioOutput;
 class QComboBox;
@@ -13,7 +15,7 @@ class QLabel;
 class QMediaPlayer;
 class QSlider;
 class QTimer;
-class ZoomableImageWidget;
+class VideoViewport;
 struct VideoSelection;
 
 class VideoComparePanel : public QWidget
@@ -27,11 +29,15 @@ public:
     QAction *soloAction() const { return m_soloAction; }
     void setVideos(const QList<VideoSelection> &videos);
     void setNamesVisible(bool visible);
+    void setVideoInformationVisible(bool visible);
+    void setMagnifierEnabled(bool enabled);
+    void setMagnifierParameters(double magnification, double size);
     void pause();
     void setFullScreenControls(bool fullScreen);
     quint64 soloColumn() const;
 
 signals:
+    void magnifierParametersChanged(double magnification, double size);
     void fullScreenRequested();
     void singleVideoFullScreenRequested();
 
@@ -42,7 +48,7 @@ private:
         QString path;
         QWidget *card;
         QLabel *title;
-        ZoomableImageWidget *viewport;
+        VideoViewport *viewport;
         QMediaPlayer *player;
         QAudioOutput *audio;
     };
@@ -51,6 +57,7 @@ private:
     void rebuildGrid();
     void setSoloTrack(QMediaPlayer *player);
     void selectTrack(QMediaPlayer *player);
+    void setMagnifierAnchor(std::optional<QPointF> anchor);
     bool isActive(const Track &track) const;
     void updateControls();
     void updateAudio();
@@ -76,11 +83,16 @@ private:
     QTimer *m_scrubTimer;
     QMediaPlayer *m_selected = nullptr;
     QMediaPlayer *m_solo = nullptr;
+    VideoViewport *m_magnifierSource = nullptr;
     QElapsedTimer m_clock;
     QElapsedTimer m_lastSync;
     qint64 m_position = 0;
     qreal m_rate = 1.0;
+    double m_magnification = 3.0;
+    double m_magnifierSize = 160.0;
     bool m_namesVisible = false;
+    bool m_informationVisible = false;
+    bool m_magnifierEnabled = false;
     bool m_resumeAfterScrub = false;
     bool m_playOnLoad = false;
 };

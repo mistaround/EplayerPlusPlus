@@ -75,6 +75,7 @@ private:
     VideoComparePanel *m_videoCompare = nullptr;
     QAction *m_fullScreenAction = nullptr;
     QAction *m_magnifierAction = nullptr;
+    QAction *m_informationAction = nullptr;
 
     // Services
     SettingsManager *m_settingsManager = nullptr;

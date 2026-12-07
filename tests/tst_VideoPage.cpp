@@ -7,6 +7,8 @@
 #include <QFileInfo>
 #include <QLabel>
 #include <QListWidget>
+#include <QLocale>
+#include <QMouseEvent>
 #include <QMediaPlayer>
 #include <QPushButton>
 #include <QScreen>
@@ -62,6 +64,10 @@ private slots:
         auto *next = bar->findChild<QAction *>(QStringLiteral("nextComparisonAction"));
         auto *fullScreen = window.findChild<QAction *>(QStringLiteral("comparisonFullScreenAction"));
         QVERIFY(play && timeline && audio && speed && names && previous && next && fullScreen && solo);
+        auto *information = window.findChild<QAction *>(QStringLiteral("comparisonInformationAction"));
+        auto *magnifier = window.findChild<QAction *>(QStringLiteral("comparisonMagnifierAction"));
+        QVERIFY(information && magnifier);
+        QCOMPARE(information->text(), QStringLiteral("图像信息"));
         QVERIFY(timeline->isHidden() || !timeline->isVisible());
 
         emit folders->addToCompareRequested(temp.path());
@@ -69,6 +75,7 @@ private slots:
         tabs->setCurrentIndex(1);
         QVERIFY(comparison->isVisible());
         QVERIFY(timeline->isVisible());
+        QCOMPARE(information->text(), QStringLiteral("视频信息"));
         for (const auto &name : {QStringLiteral("left"), QStringLiteral("right")}) {
             QVERIFY(QDir(temp.path()).mkdir(name));
             const QString folder = QDir(temp.path()).filePath(name);
@@ -159,6 +166,38 @@ private slots:
         QVERIFY(titles[0]->isVisible());
         names->setChecked(false);
         QVERIFY(titles[0]->isHidden());
+
+        information->setChecked(true);
+        const QDateTime created = QDateTime::fromString(QStringLiteral("2024-03-04T12:34:56Z"), Qt::ISODate);
+        const QString localCreated = QLocale().toString(created.toLocalTime(), QStringLiteral("yyyy-MM-dd HH:mm:ss"));
+        for (auto *view : views) {
+            QTRY_VERIFY(view->accessibleDescription().contains(QStringLiteral("32 × 32")));
+            QVERIFY(view->accessibleDescription().contains(QStringLiteral("10 fps")));
+            QVERIFY(view->accessibleDescription().contains(QStringLiteral("创建时间 ") + localCreated));
+        }
+        information->setChecked(false);
+        QVERIFY(views[1]->accessibleDescription().isEmpty());
+
+        const QImage plainVideo = views[1]->grab().toImage();
+        magnifier->setChecked(true);
+        const QPointF hover = views[0]->rect().center();
+        QMouseEvent hoverEvent(QEvent::MouseMove, hover, views[0]->mapToGlobal(hover), Qt::NoButton,
+                               Qt::NoButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(views[0], &hoverEvent);
+        QVERIFY(views[1]->grab().toImage() != plainVideo);
+        QSignalSpy lensSettings(views[0], &ZoomableImageWidget::magnifierParametersChanged);
+        QWheelEvent altWheel(hover, views[0]->mapToGlobal(hover), {}, QPoint(120, 0),
+                             Qt::NoButton, Qt::AltModifier, Qt::NoScrollPhase, false);
+        QCoreApplication::sendEvent(views[0], &altWheel);
+        QCOMPARE(lensSettings.count(), 1);
+        QVERIFY(lensSettings.last().at(0).toDouble() > 3.0);
+        QWheelEvent ctrlWheel(hover, views[0]->mapToGlobal(hover), {}, QPoint(0, 120),
+                              Qt::NoButton, Qt::ControlModifier, Qt::NoScrollPhase, false);
+        QCoreApplication::sendEvent(views[0], &ctrlWheel);
+        QCOMPARE(lensSettings.count(), 2);
+        QVERIFY(lensSettings.last().at(1).toDouble() > 160.0);
+        magnifier->setChecked(false);
+        QCOMPARE(views[1]->grab().toImage(), plainVideo);
 
         const QPoint center = views[0]->rect().center();
         QWheelEvent wheel(center, views[0]->mapToGlobal(center), {}, QPoint(0, 240),

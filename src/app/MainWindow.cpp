@@ -597,23 +597,26 @@ QWidget *MainWindow::createCommandBar()
         m_fullScreenAction->setChecked(false);
     });
 
-    const int imageOverlaysStart = layout->count();
     m_magnifierAction = new QAction(tr("放大镜"), this);
+    m_magnifierAction->setObjectName(QStringLiteral("comparisonMagnifierAction"));
     m_magnifierAction->setCheckable(true);
     m_magnifierAction->setAutoRepeat(false);
     m_magnifierAction->setShortcut(QKeySequence(Qt::Key_F8));
     m_magnifierAction->setToolTip(tr("同步放大镜（F8）。Alt+滚轮调整倍率，Ctrl+滚轮调整方框"));
     addAction(m_magnifierAction);
     connect(m_magnifierAction, &QAction::toggled, m_comparePanel, &ComparePanel::setMagnifierEnabled);
+    connect(m_magnifierAction, &QAction::toggled, m_videoCompare, &VideoComparePanel::setMagnifierEnabled);
+    connect(m_comparePanel, &ComparePanel::magnifierParametersChanged, m_videoCompare, &VideoComparePanel::setMagnifierParameters);
+    connect(m_videoCompare, &VideoComparePanel::magnifierParametersChanged, m_comparePanel, &ComparePanel::setMagnifierParameters);
     addButton(m_magnifierAction, true, true);
 
-    auto *imageInformationAction = new QAction(tr("图像信息"), this);
-    imageInformationAction->setCheckable(true);
-    imageInformationAction->setToolTip(tr("在图片右上角显示 EXIF，在左下角显示 RGB 直方图"));
-    connect(imageInformationAction, &QAction::toggled,
-            m_comparePanel, &ComparePanel::setImageInformationVisible);
-    addButton(imageInformationAction, true, true);
-    markCommands(imageOverlaysStart, m_imageOnlyCommands);
+    m_informationAction = new QAction(tr("图像信息"), this);
+    m_informationAction->setObjectName(QStringLiteral("comparisonInformationAction"));
+    m_informationAction->setCheckable(true);
+    m_informationAction->setToolTip(tr("显示图片分辨率、创建时间、EXIF 和 RGB 直方图"));
+    connect(m_informationAction, &QAction::toggled, m_comparePanel, &ComparePanel::setImageInformationVisible);
+    connect(m_informationAction, &QAction::toggled, m_videoCompare, &VideoComparePanel::setVideoInformationVisible);
+    addButton(m_informationAction, true, true);
 
     auto *darkAppearanceAction = new QAction(tr("深色外观"), this);
     darkAppearanceAction->setObjectName(QStringLiteral("darkAppearanceAction"));
@@ -1036,8 +1039,10 @@ void MainWindow::setVideoPage(bool enabled)
     m_nextAction->setToolTip(m_nextAction->text() + tr("（向下方向键）"));
     m_fullScreenAction->setText(enabled ? tr("全屏看视频") : tr("全屏看图"));
     m_fullScreenAction->setToolTip(m_fullScreenAction->text() + tr("（F11，Esc 退出）"));
+    m_informationAction->setText(enabled ? tr("视频信息") : tr("图像信息"));
+    m_informationAction->setToolTip(enabled ? tr("显示视频分辨率、帧率和创建时间")
+                                           : tr("显示图片分辨率、创建时间、EXIF 和 RGB 直方图"));
     updateCommandBarOverflow();
-    m_magnifierAction->setEnabled(!enabled);
     m_copyComparisonImageAction->setEnabled(!enabled);
     if (enabled) {
         m_videoCompare->setFocus(Qt::OtherFocusReason);

@@ -3,6 +3,7 @@
 #include <QBuffer>
 #include <QCoreApplication>
 #include <QFile>
+#include <QFileInfo>
 #include <QHash>
 #include <QIODevice>
 #include <QtEndian>
@@ -97,7 +98,7 @@ class ExifReader
 public:
     explicit ExifReader(const QByteArray &data) : m_data(data), m_little(data.startsWith("II")) {}
 
-    QStringList lines() const
+    QStringList lines(QDateTime &creationTime) const
     {
         if ((!m_little && !m_data.startsWith("MM")) || read<quint16>(2) != 42) {
             return {};
@@ -117,9 +118,7 @@ public:
         if (date.isEmpty()) {
             date = ascii(primary.value(0x0132));
         }
-        if (!date.isEmpty()) {
-            result << date;
-        }
+        creationTime = QDateTime::fromString(date, QStringLiteral("yyyy:MM:dd HH:mm:ss"));
         QStringList exposure;
         const qreal time = rational(exif.value(0x829a));
         if (time > 0) {
@@ -225,7 +224,12 @@ ImageInformation readImageInformation(const QString &path, const QImage &image)
     QFile file(path);
     if (file.open(QIODevice::ReadOnly)) {
         const QByteArray exif = readExif(file);
-        result.exifLines = ExifReader(exif).lines();
+        result.exifLines = ExifReader(exif).lines(result.creationTime);
+    }
+
+    if (!result.creationTime.isValid()) {
+        result.creationTime = QFileInfo(path).birthTime();
+        result.creationTimeFromFile = result.creationTime.isValid();
     }
 
     fillHistogram(result, image);
@@ -240,7 +244,7 @@ ImageInformation readImageInformationFromData(const QByteArray &rawBytes, const 
         QBuffer buffer(&copy);
         if (buffer.open(QIODevice::ReadOnly)) {
             const QByteArray exif = readExif(buffer);
-            result.exifLines = ExifReader(exif).lines();
+            result.exifLines = ExifReader(exif).lines(result.creationTime);
         }
     }
 
