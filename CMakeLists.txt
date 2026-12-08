@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 
 project(ImageCompare
-    VERSION 1.8.4
+    VERSION 1.9.0
     LANGUAGES CXX
     DESCRIPTION "Cross-platform image comparison tool"
 )
@@ -21,6 +21,8 @@ find_package(Qt6 REQUIRED COMPONENTS
     Gui
     Concurrent
     Network
+    Multimedia
+    MultimediaWidgets
     Test
 )
 

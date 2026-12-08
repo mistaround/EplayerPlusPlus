@@ -105,7 +105,7 @@ int markButtonsPerRow(int cardWidth, int buttonSize)
 
 // Build metrics for a target on-screen image width, preserving the image aspect
 // ratio and snapping the decode size to a bucket.
-ThumbMetrics metricsForImageWidth(int targetImageWidth)
+ThumbMetrics metricsForImageWidth(int targetImageWidth, bool showMarks = true)
 {
     ThumbMetrics m;
     m.imageWidth = qBound(kMinImageWidth, targetImageWidth, kMaxImageWidth);
@@ -116,7 +116,7 @@ ThumbMetrics metricsForImageWidth(int targetImageWidth)
     const int markRows = (ImageMarkManager::categories().size() + buttonsPerRow - 1)
                          / buttonsPerRow;
     m.itemHeight = m.imageHeight + kVerticalChrome
-                   + markRows * (buttonSize + kMarkButtonGap);
+                   + (showMarks ? markRows * (buttonSize + kMarkButtonGap) : 0);
     const int longSide = qMax(m.imageWidth, m.imageHeight);
     const int bucket = ((longSide + kDecodeBucketStep - 1) / kDecodeBucketStep) * kDecodeBucketStep;
     m.decodeExtent = qBound(kMinDecodeBucket, bucket, kMaxDecodeBucket);
@@ -571,17 +571,18 @@ private:
 class ThumbnailDelegate final : public QStyledItemDelegate
 {
 public:
-    explicit ThumbnailDelegate(int colorIndex, const ThumbMetrics *metrics, QObject *parent = nullptr)
+    explicit ThumbnailDelegate(int colorIndex, const ThumbMetrics *metrics, QObject *parent = nullptr, bool showMarks = true)
         : QStyledItemDelegate(parent)
         , m_accentColor(browseColor(colorIndex))
         , m_metrics(metrics)
+        , m_showMarks(showMarks)
     {
     }
 
-    QSize sizeHint(const QStyleOptionViewItem & /*option*/,
+    QSize sizeHint(const QStyleOptionViewItem &option,
                    const QModelIndex & /*index*/) const override
     {
-        const ThumbMetrics m = metrics();
+        const ThumbMetrics m = metrics(option);
         return QSize(m.cardWidth, m.itemHeight);
     }
 
@@ -600,7 +601,7 @@ public:
         painter->save();
         painter->setRenderHint(QPainter::Antialiasing);
 
-        const ThumbMetrics m = metrics();
+        const ThumbMetrics m = metrics(option);
         const bool selected = index.data(ImageListModel::IsSelectedRole).toBool();
         const QString currentMark = index.data(ImageListModel::MarkRole).toString();
         const bool currentMarkByVlm =
@@ -672,15 +673,22 @@ public:
                           Qt::AlignCenter,
                           fm.elidedText(fileName, Qt::ElideMiddle, textArea.width()));
 
-        paintMarkButtons(painter, option.palette, option.rect, currentMark, currentMarkByVlm, hovered, m);
+        if (m_showMarks) {
+            paintMarkButtons(painter, option.palette, option.rect, currentMark, currentMarkByVlm, hovered, m);
+        }
 
         painter->restore();
     }
 
 private:
-    ThumbMetrics metrics() const
+    ThumbMetrics metrics(const QStyleOptionViewItem &option) const
     {
-        return m_metrics ? *m_metrics : ThumbMetrics{};
+        if (m_metrics) {
+            return *m_metrics;
+        }
+        const auto *view = qobject_cast<const QAbstractItemView *>(option.widget);
+        const int width = view ? view->viewport()->width() : 150;
+        return metricsForImageWidth(width - kHorizontalChrome - 8, m_showMarks);
     }
 
     // A smooth (bilinear) full rescale of every visible thumbnail ran on every
@@ -754,6 +762,7 @@ private:
 
     QColor m_accentColor;
     const ThumbMetrics *m_metrics = nullptr;
+    bool m_showMarks;
     mutable QHash<qint64, QImage> m_coverCache;
     mutable QList<qint64> m_coverLru; // front = most-recently used
     mutable QSize m_coverTargetSize;
@@ -2323,7 +2332,7 @@ void BrowsePanel::invalidateFileNameMatchIndexes(int column, bool sourceRowsChan
     }
 }
 
-int BrowsePanel::levenshteinDistance(const QString &a, const QString &b) const
+int BrowsePanel::levenshteinDistance(const QString &a, const QString &b)
 {
     const int n = a.size();
     const int m = b.size();
@@ -2365,6 +2374,21 @@ int BrowsePanel::columnIndexForModel(const ImageListModel *model) const
     }
 
     return -1;
+}
+
+QAbstractItemDelegate *BrowsePanel::createVideoThumbnailDelegate(int colorIndex, QWidget *view)
+{
+    return new ThumbnailDelegate(colorIndex, nullptr, view, false);
+}
+
+QColor BrowsePanel::columnAccent(int index)
+{
+    return browseColor(index);
+}
+
+int BrowsePanel::fileNameMatchDistance(const QString &name, const QString &candidate)
+{
+    return levenshteinDistance(name, candidate);
 }
 
 void BrowsePanel::navigateNext()

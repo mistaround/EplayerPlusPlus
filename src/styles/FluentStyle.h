@@ -8,6 +8,7 @@
 #include <QStringList>
 
 class QApplication;
+class QLabel;
 
 /**
  * @brief Centralized Fluent 2 Design System tokens and global stylesheet.
@@ -18,6 +19,8 @@ class QApplication;
  */
 namespace FluentStyle
 {
+
+void styleCompareNameLabel(QLabel *label);
 
 enum class Platform
 {
@@ -117,6 +120,8 @@ enum class Icon
     Clear,
     ArrowUp,
     ArrowDown,
+    ChevronLeft,
+    ChevronRight,
     Swap,
     Tolerance,
     Settings,

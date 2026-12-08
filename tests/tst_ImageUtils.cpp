@@ -238,12 +238,13 @@ void tst_ImageUtils::testGenerateThumbnail_keepsColorProfileByDefault()
 
 void tst_ImageUtils::imageInformationReadsExifAndHistogram()
 {
-    // JPEG APP1 / EXIF with a little-endian TIFF directory and an inline camera model.
+    // JPEG APP1 / EXIF with an inline camera model and an out-of-line creation timestamp.
     QFile file(m_tempDir.filePath(QStringLiteral("camera.jpg")));
     QVERIFY(file.open(QIODevice::WriteOnly));
     const QByteArray jpeg = QByteArray::fromHex(
-        "ffd8ffe10022" "457869660000" "49492a0008000000"
-        "0100" "100102000400000043616d00" "00000000" "ffd9");
+        "ffd8ffe10042" "457869660000" "49492a0008000000"
+        "0200" "100102000400000043616d00" "320102001400000026000000" "00000000"
+        "323032343a30333a30342031323a33343a353600" "ffd9");
     QCOMPARE(file.write(jpeg), jpeg.size());
     file.close();
 
@@ -253,6 +254,9 @@ void tst_ImageUtils::imageInformationReadsExifAndHistogram()
     image.setPixelColor(2, 0, QColor(2, 3, 4, 0));
     const auto info = readImageInformation(file.fileName(), image);
     QCOMPARE(info.exifLines, QStringList{QStringLiteral("Cam")});
+    QCOMPARE(info.creationTime.toString(QStringLiteral("yyyy-MM-dd HH:mm:ss")),
+             QStringLiteral("2024-03-04 12:34:56"));
+    QVERIFY(!info.creationTimeFromFile);
     QCOMPARE(info.histogram[0][42], quint64(2));
     QCOMPARE(info.histogram[1][64], quint64(2));
     QCOMPARE(info.histogram[2][128], quint64(1));

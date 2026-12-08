@@ -546,6 +546,15 @@ void ComparePanel::setMagnifierEnabled(bool enabled)
     }
 }
 
+void ComparePanel::setMagnifierParameters(double magnification, double size)
+{
+    m_magnification = magnification;
+    m_magnifierSize = size;
+    for (const auto &cell : m_cells) {
+        cell.imageWidget->setMagnifierParameters(magnification, size);
+    }
+}
+
 void ComparePanel::setMagnifierAnchor(std::optional<QPointF> anchor)
 {
     if (anchor) {
@@ -1494,18 +1503,7 @@ ComparePanel::ImageCell ComparePanel::createCell(const QString &folderPath)
 
     cell.nameOverlayLabel = new QLabel(folderName, cell.imageContainer);
     cell.nameOverlayLabel->setObjectName(QStringLiteral("compareImageNameOverlay"));
-    cell.nameOverlayLabel->setAlignment(Qt::AlignCenter);
-    cell.nameOverlayLabel->setAttribute(Qt::WA_TransparentForMouseEvents);
-    cell.nameOverlayLabel->setTextInteractionFlags(Qt::NoTextInteraction);
-    QFont overlayFont = cell.nameOverlayLabel->font();
-    overlayFont.setPixelSize(28);
-    overlayFont.setBold(true);
-    cell.nameOverlayLabel->setFont(overlayFont);
-    cell.nameOverlayLabel->setStyleSheet(
-        "QLabel#compareImageNameOverlay { color: #C50F1F; "
-        "background-color: rgba(255, 255, 255, 215); "
-        "border: 1px solid rgba(197, 15, 31, 120); border-radius: 6px; "
-        "padding: 4px 10px; }");
+    FluentStyle::styleCompareNameLabel(cell.nameOverlayLabel);
     cell.nameOverlayLabel->hide();
 
     cellLayout->addWidget(cell.imageContainer, 1);
@@ -1538,11 +1536,8 @@ ComparePanel::ImageCell ComparePanel::createCell(const QString &folderPath)
     });
     connect(cell.imageWidget, &ZoomableImageWidget::magnifierParametersChanged, this,
             [this](double magnification, double size) {
-        m_magnification = magnification;
-        m_magnifierSize = size;
-        for (const auto &item : m_cells) {
-            item.imageWidget->setMagnifierParameters(magnification, size);
-        }
+        setMagnifierParameters(magnification, size);
+        emit magnifierParametersChanged(magnification, size);
     });
 
     // Connect zoom/pan signals for linked view
@@ -2916,8 +2911,9 @@ void ComparePanel::updateImageNameOverlay(int cellIndex)
     cell.nameOverlayLabel->setText(displayName);
     cell.nameOverlayLabel->setToolTip(
         QStringLiteral("%1\n%2").arg(displayName, cell.folderPath));
-    cell.nameOverlayLabel->setVisible(
-        m_imageNameOverlayEnabled && !cell.imagePath.isEmpty());
+    const bool showName = m_imageNameOverlayEnabled && !cell.imagePath.isEmpty();
+    cell.nameOverlayLabel->setVisible(showName);
+    cell.imageWidget->setInformationTopInset(showName ? 64 : 0);
     positionImageNameOverlay(cellIndex);
 }
 

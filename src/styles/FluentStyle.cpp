@@ -3,6 +3,7 @@
 #include <QApplication>
 #include <QPalette>
 #include <QFont>
+#include <QLabel>
 #include <QIconEngine>
 #include <QPainter>
 #include <QPainterPath>
@@ -12,6 +13,24 @@
 
 namespace FluentStyle
 {
+
+void styleCompareNameLabel(QLabel *label)
+{
+    label->setTextFormat(Qt::PlainText);
+    label->setAlignment(Qt::AlignCenter);
+    label->setAttribute(Qt::WA_TransparentForMouseEvents);
+    label->setTextInteractionFlags(Qt::NoTextInteraction);
+    QFont font = label->font();
+    font.setPixelSize(28);
+    font.setBold(true);
+    label->setFont(font);
+    label->setStyleSheet(
+        "QLabel#compareImageNameOverlay { color: #C50F1F; "
+        "background-color: rgba(255, 255, 255, 215); "
+        "border: 1px solid rgba(197, 15, 31, 120); border-radius: 6px; "
+        "padding: 4px 10px; }");
+}
+
 
 namespace
 {
@@ -135,6 +154,18 @@ public:
             head.lineTo(8.0, 12.8);
             head.lineTo(11.8, 9.0);
             painter->drawPath(head);
+            break;
+        }
+        case Icon::ChevronLeft:
+        case Icon::ChevronRight: {
+            const bool left = m_kind == Icon::ChevronLeft;
+            const qreal outer = left ? 10.4 : 5.6;
+            const qreal tip = left ? 5.6 : 10.4;
+            QPainterPath chevron;
+            chevron.moveTo(outer, 3.3);
+            chevron.lineTo(tip, 8.0);
+            chevron.lineTo(outer, 12.7);
+            painter->drawPath(chevron);
             break;
         }
         case Icon::Swap: {
@@ -485,6 +516,26 @@ QMenu::separator {
     height: 1px;
     background-color: palette(mid);
     margin: 4px 8px;
+}
+
+/* ============================================================
+   QTabBar
+   ============================================================ */
+QTabBar::tab {
+    background: palette(base);
+    color: palette(button-text);
+    padding: 6px 14px;
+    border: 1px solid palette(mid);
+    border-radius: 6px;
+    margin-right: 4px;
+}
+QTabBar::tab:hover {
+    background: palette(light);
+}
+QTabBar::tab:selected {
+    background: palette(midlight);
+    color: palette(link);
+    border-color: palette(link);
 }
 
 /* ============================================================

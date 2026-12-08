@@ -48,6 +48,7 @@ public:
     void setMagnifierParameters(double magnification, double size);
     QImage renderMagnifier(const QImage &image, const QPointF &anchor, QRectF &relativeFrame) const;
     void setImageInformationVisible(bool visible);
+    void setInformationTopInset(int inset);
     void setImageInformationSource(const QString &path, const QImage &original);
     void setSshBackend(std::shared_ptr<SshBackend> sshBackend);
 
@@ -154,6 +155,7 @@ signals:
     void viewReset();
 
 protected:
+    void setMediaInformation(const QStringList &lines);
     void paintEvent(QPaintEvent *event) override;
     void enterEvent(QEnterEvent *event) override;
     void leaveEvent(QEvent *event) override;
@@ -227,6 +229,8 @@ private:
     double m_magnifierSize = 160;
 
     bool m_informationVisible = false;
+    int m_informationTopInset = 0;
+    QStringList m_mediaInformation;
     QString m_informationPath;
     QImage m_informationSource;
     std::optional<ImageInformation> m_information;

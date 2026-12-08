@@ -8,10 +8,43 @@
 #include <QEnterEvent>
 #include <QFutureWatcher>
 #include <QPainterPath>
+#include <QLocale>
 #include <QtConcurrentRun>
 #include <QWheelEvent>
 #include <QMouseEvent>
 #include <QResizeEvent>
+
+namespace
+{
+void drawInformationPanel(QPainter &painter, const QRectF &panel, const QStringList &lines)
+{
+    painter.save();
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(QColor(14, 19, 26, 195));
+    painter.drawRoundedRect(panel, 6, 6);
+    if (!lines.isEmpty()) {
+        painter.setClipRect(panel);
+        painter.setPen(Qt::white);
+        const QFontMetrics metrics(painter.font());
+        qreal y = panel.top() + 6 + metrics.ascent();
+        for (const auto &line : lines) {
+            painter.drawText(QPointF(panel.left() + 8, y),
+                             metrics.elidedText(line, Qt::ElideRight, qRound(panel.width() - 16)));
+            y += metrics.height();
+        }
+    }
+    painter.restore();
+}
+
+QRectF informationPanelRect(const QRectF &target, qreal top, qsizetype lines, const QFontMetrics &metrics, qreal reserve = 0)
+{
+    constexpr qreal margin = 8;
+    const qreal width = qMin(220.0, target.width() - 2 * margin);
+    const qreal height = qMin(lines * metrics.height() + 12.0, target.bottom() - top - margin - reserve);
+    return QRectF(target.right() - width - margin, top, width, height);
+}
+}
 
 ZoomableImageWidget::ZoomableImageWidget(QWidget *parent)
     : QWidget(parent)
@@ -255,6 +288,21 @@ void ZoomableImageWidget::setImageInformationVisible(bool visible)
     update();
 }
 
+void ZoomableImageWidget::setInformationTopInset(int inset)
+{
+    m_informationTopInset = inset;
+    update();
+}
+
+void ZoomableImageWidget::setMediaInformation(const QStringList &lines)
+{
+    if (m_mediaInformation != lines) {
+        m_mediaInformation = lines;
+        setAccessibleDescription(lines.join(QLatin1Char('\n')));
+        update();
+    }
+}
+
 void ZoomableImageWidget::setImageInformationSource(const QString &path, const QImage &original)
 {
     if (path == m_informationPath && original.cacheKey() == m_informationSource.cacheKey()) {
@@ -332,6 +380,17 @@ void ZoomableImageWidget::paintEvent(QPaintEvent * /*event*/)
 
     if (m_informationVisible && m_information) {
         paintImageInformation(painter, visibleTarget);
+    } else if (!m_mediaInformation.isEmpty() && visibleTarget.width() >= 100) {
+        painter.save();
+        QFont small = painter.font();
+        small.setPixelSize(11);
+        painter.setFont(small);
+        const qreal top = qMax(visibleTarget.top(), qreal(m_informationTopInset)) + 8;
+        const QRectF panel = informationPanelRect(visibleTarget, top, m_mediaInformation.size(), QFontMetrics(small));
+        if (panel.height() > QFontMetrics(small).height()) {
+            drawInformationPanel(painter, panel, m_mediaInformation);
+        }
+        painter.restore();
     }
     if (m_magnifierEnabled && m_magnifierAnchor) {
         paintMagnifier(painter, m_image, magnifierGeometry(*m_magnifierAnchor, visibleTarget, sourceRect));
@@ -438,41 +497,29 @@ void ZoomableImageWidget::paintImageInformation(QPainter &painter, const QRectF 
     painter.setFont(small);
     const QFontMetrics metrics(small);
     const auto &info = *m_information;
-    const QStringList lines = info.exifLines.isEmpty()
-        ? QStringList{tr("无 EXIF 信息")} : info.exifLines;
+    QStringList lines{tr("图像信息"),
+                      tr("分辨率 %1 × %2").arg(m_informationSource.width()).arg(m_informationSource.height())};
+    const QString created = info.creationTime.isValid()
+        ? QLocale().toString(info.creationTime.toLocalTime(), QStringLiteral("yyyy-MM-dd HH:mm:ss"))
+        : tr("未知");
+    lines << (info.creationTimeFromFile ? tr("文件创建时间 %1") : tr("创建时间 %1")).arg(created);
+    lines << info.exifLines;
 
     const qreal histogramWidth = qMin(176.0, visibleTarget.width() - 2 * margin);
     const qreal histogramHeight = qMin(88.0, visibleTarget.height() * 0.40);
     const qreal exifWidth = qMin(220.0, visibleTarget.width() - 2 * margin);
     const bool sharesWidth = exifWidth + histogramWidth + 3 * margin > visibleTarget.width();
-    const qreal exifHeightLimit = visibleTarget.height() - 2 * margin
-        - (sharesWidth ? histogramHeight + margin : 0);
-    const qreal exifHeight = qMin(metrics.height() * (lines.size() + 1) + 12.0,
-                                  exifHeightLimit);
-    const QRectF exif(visibleTarget.right() - exifWidth - margin, visibleTarget.top() + margin,
-                      exifWidth, exifHeight);
-    const auto drawPanel = [&painter](const QRectF &panel) {
-        painter.setPen(Qt::NoPen);
-        painter.setBrush(QColor(14, 19, 26, 195));
-        painter.drawRoundedRect(panel, 6, 6);
-    };
-    drawPanel(exif);
-    painter.save();
-    painter.setClipRect(exif);
-    painter.setPen(Qt::white);
-    qreal y = exif.top() + 6 + metrics.ascent();
-    painter.drawText(QPointF(exif.left() + 8, y), QStringLiteral("EXIF"));
-    for (const QString &line : lines) {
-        y += metrics.height();
-        painter.drawText(QPointF(exif.left() + 8, y),
-                         metrics.elidedText(line, Qt::ElideRight, qRound(exif.width() - 16)));
+    const qreal top = qMax(visibleTarget.top(), qreal(m_informationTopInset)) + margin;
+    const QRectF exif = informationPanelRect(visibleTarget, top, lines.size(), metrics,
+                                             sharesWidth ? histogramHeight + margin : 0);
+    if (exif.height() > metrics.height()) {
+        drawInformationPanel(painter, exif, lines);
     }
-    painter.restore();
 
     const QRectF histogram(visibleTarget.left() + margin,
                            visibleTarget.bottom() - histogramHeight - margin,
                            histogramWidth, histogramHeight);
-    drawPanel(histogram);
+    drawInformationPanel(painter, histogram, {});
     painter.setPen(Qt::white);
     painter.drawText(QPointF(histogram.left() + 8, histogram.top() + 6 + metrics.ascent()),
                      tr("RGB 直方图"));

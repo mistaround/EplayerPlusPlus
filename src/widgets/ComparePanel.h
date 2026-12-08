@@ -90,6 +90,7 @@ public:
     void setControlsVisible(bool visible);
     void setImageOnly(bool enabled);
     void setMagnifierEnabled(bool enabled);
+    void setMagnifierParameters(double magnification, double size);
     void setImageInformationVisible(bool visible);
     int cellRotation(int cellIndex) const;
 
@@ -108,6 +109,7 @@ public:
     bool copyComparisonImageToClipboard();
 
 signals:
+    void magnifierParametersChanged(double magnification, double size);
     /**
      * @brief Request navigation to the previous image set.
      */

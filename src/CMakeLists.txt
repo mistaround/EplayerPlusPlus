@@ -16,6 +16,10 @@ set(SOURCES
     widgets/FlowLayout.h
     widgets/ComparePanel.cpp
     widgets/ComparePanel.h
+    widgets/VideoBrowserPanel.cpp
+    widgets/VideoBrowserPanel.h
+    widgets/VideoComparePanel.cpp
+    widgets/VideoComparePanel.h
     widgets/ImageContextMenu.cpp
     widgets/ImageContextMenu.h
     widgets/VlmAnnotationDialog.cpp
@@ -84,6 +88,10 @@ set(LIB_SOURCES
     widgets/FlowLayout.h
     widgets/ComparePanel.cpp
     widgets/ComparePanel.h
+    widgets/VideoBrowserPanel.cpp
+    widgets/VideoBrowserPanel.h
+    widgets/VideoComparePanel.cpp
+    widgets/VideoComparePanel.h
     widgets/ImageContextMenu.cpp
     widgets/ImageContextMenu.h
     widgets/VlmAnnotationDialog.cpp
@@ -145,6 +153,8 @@ target_link_libraries(ImageCompareLib PUBLIC
     Qt6::Gui
     Qt6::Concurrent
     Qt6::Network
+    Qt6::Multimedia
+    Qt6::MultimediaWidgets
 )
 
 # ---- Executable target ----
