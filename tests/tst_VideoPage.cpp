@@ -77,14 +77,21 @@ private slots:
         QVERIFY(comparison->isVisible());
         QVERIFY(timeline->isVisible());
         QCOMPARE(information->text(), QStringLiteral("视频信息"));
-        auto *filePanelsToggle = window.findChild<QToolButton *>(QStringLiteral("filePanelsToggle"));
+        auto *folderToggle = window.findChild<QToolButton *>(QStringLiteral("folderPanelToggle"));
+        auto *previewToggle = window.findChild<QToolButton *>(QStringLiteral("previewPanelToggle"));
         auto *splitter = window.findChild<QSplitter *>(QStringLiteral("contentSplitter"));
-        QVERIFY(filePanelsToggle && splitter && filePanelsToggle->isVisible());
+        QVERIFY(folderToggle && previewToggle && splitter);
+        QVERIFY(folderToggle->isVisible() && previewToggle->isVisible());
         const auto filePanelWidths = splitter->sizes();
-        QTest::mouseClick(filePanelsToggle, Qt::LeftButton);
+        QTest::mouseClick(folderToggle, Qt::LeftButton);
         QTRY_COMPARE(splitter->sizes()[0], 0);
+        QCOMPARE(splitter->sizes()[1], filePanelWidths[1]);
+        QTest::mouseClick(previewToggle, Qt::LeftButton);
         QTRY_COMPARE(splitter->sizes()[1], 0);
-        QTest::mouseClick(filePanelsToggle, Qt::LeftButton);
+        QTest::mouseClick(previewToggle, Qt::LeftButton);
+        QTRY_COMPARE(splitter->sizes()[1], filePanelWidths[1]);
+        QCOMPARE(splitter->sizes()[0], 0);
+        QTest::mouseClick(folderToggle, Qt::LeftButton);
         QTRY_COMPARE(splitter->sizes(), filePanelWidths);
 
         for (const auto &name : {QStringLiteral("left"), QStringLiteral("right")}) {

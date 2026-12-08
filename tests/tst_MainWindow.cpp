@@ -77,7 +77,7 @@ private slots:
     void darkAppearance_updatesChromeAndPersists();
     void directionKeys_navigateBrowseSelection();
     void browsePanel_notCollapsibleButHidableByToggle();
-    void filePanelsToggle_preservesDraggableWidths();
+    void filePanelToggles_preserveDraggableWidths();
 
 private:
     static QList<QListView *> sortedViews(BrowsePanel &panel);
@@ -656,18 +656,19 @@ void tst_MainWindow::browsePanel_notCollapsibleButHidableByToggle()
     QTRY_VERIFY(splitter->sizes().at(1) > 0);
 }
 
-void tst_MainWindow::filePanelsToggle_preservesDraggableWidths()
+void tst_MainWindow::filePanelToggles_preserveDraggableWidths()
 {
     MainWindow window;
     window.resize(1680, 940);
     window.show();
     QVERIFY(QTest::qWaitForWindowExposed(&window));
     auto *splitter = window.findChild<QSplitter *>(QStringLiteral("contentSplitter"));
-    auto *toggle = window.findChild<QToolButton *>(QStringLiteral("filePanelsToggle"));
+    auto *folderToggle = window.findChild<QToolButton *>(QStringLiteral("folderPanelToggle"));
+    auto *previewToggle = window.findChild<QToolButton *>(QStringLiteral("previewPanelToggle"));
     auto *fullScreen = window.findChild<QAction *>(QStringLiteral("comparisonFullScreenAction"));
     auto *tabs = window.findChild<QTabBar *>(QStringLiteral("compareModeTabs"));
-    QVERIFY(splitter && toggle && fullScreen && tabs);
-    QTRY_VERIFY(toggle->isVisible());
+    QVERIFY(splitter && folderToggle && previewToggle && fullScreen && tabs);
+    QTRY_VERIFY(folderToggle->isVisible() && previewToggle->isVisible());
 
     // Drag a free part of the separator. The chevron follows the handle.
     auto moveHandle = [splitter](int index) {
@@ -681,53 +682,46 @@ void tst_MainWindow::filePanelsToggle_preservesDraggableWidths()
     moveHandle(1);
     QTRY_VERIFY(splitter->sizes()[0] > originalLeft);
     auto *handle = splitter->handle(1);
-    QTRY_VERIFY(qAbs(toggle->geometry().center().x() - handle->mapTo(
+    QTRY_VERIFY(qAbs(folderToggle->geometry().center().x() - handle->mapTo(
         window.centralWidget(), handle->rect().center()).x()) <= 2);
     const int originalBrowse = splitter->sizes()[1];
     moveHandle(2);
     QTRY_VERIFY(splitter->sizes()[1] > originalBrowse);
     const auto expanded = splitter->sizes();
 
-    QTest::mouseClick(toggle, Qt::LeftButton);
+    QTest::mouseClick(folderToggle, Qt::LeftButton);
     QTRY_COMPARE(splitter->sizes()[0], 0);
+    QCOMPARE(splitter->sizes()[1], expanded[1]);
+    QCOMPARE(folderToggle->x(), splitter->x());
+    QTest::mouseClick(folderToggle, Qt::LeftButton);
+    QTRY_COMPARE(splitter->sizes(), expanded);
+
+    QTest::mouseClick(previewToggle, Qt::LeftButton);
     QTRY_COMPARE(splitter->sizes()[1], 0);
-    QVERIFY(toggle->isVisible());
-    QCOMPARE(toggle->x(), splitter->x());
+    QCOMPARE(splitter->sizes()[0], expanded[0]);
+    QVERIFY(!folderToggle->geometry().intersects(previewToggle->geometry()));
+    QTest::mouseClick(folderToggle, Qt::LeftButton);
+    QTRY_COMPARE(splitter->sizes()[0], 0);
+    QCOMPARE(splitter->sizes()[1], 0);
+    QCOMPARE(folderToggle->x(), splitter->x());
+    QCOMPARE(previewToggle->x(), splitter->x());
+    QVERIFY(!folderToggle->geometry().intersects(previewToggle->geometry()));
 
     tabs->setCurrentIndex(1);
-    QTRY_COMPARE(splitter->sizes()[0], 0);
-    QTRY_COMPARE(splitter->sizes()[1], 0);
     fullScreen->trigger();
     QTRY_VERIFY(window.isFullScreen());
-    QVERIFY(!toggle->isVisible());
+    QVERIFY(!folderToggle->isVisible() && !previewToggle->isVisible());
     fullScreen->trigger();
     QTRY_VERIFY(!window.isFullScreen());
-    QTRY_VERIFY(toggle->isVisible());
+    QTRY_VERIFY(folderToggle->isVisible() && previewToggle->isVisible());
     QCOMPARE(splitter->sizes()[0], 0);
     QCOMPARE(splitter->sizes()[1], 0);
 
-    tabs->setCurrentIndex(0);
-    QTest::mouseClick(toggle, Qt::LeftButton);
+    QTest::mouseClick(previewToggle, Qt::LeftButton);
+    QTRY_COMPARE(splitter->sizes()[1], expanded[1]);
+    QCOMPARE(splitter->sizes()[0], 0);
+    QTest::mouseClick(folderToggle, Qt::LeftButton);
     QTRY_COMPARE(splitter->sizes(), expanded);
-
-    QAction *browseToggle = nullptr;
-    for (auto *action : window.findChildren<QAction *>()) {
-        if (action->text() == QStringLiteral("Browse Panel")) {
-            browseToggle = action;
-            break;
-        }
-    }
-    QVERIFY(browseToggle);
-    browseToggle->trigger();
-    QTRY_COMPARE(splitter->sizes()[1], 0);
-    const int folderOnlyWidth = splitter->sizes()[0];
-    QTest::mouseClick(toggle, Qt::LeftButton);
-    QTRY_COMPARE(splitter->sizes()[0], 0);
-    QTest::mouseClick(toggle, Qt::LeftButton);
-    QTRY_COMPARE(splitter->sizes()[0], folderOnlyWidth);
-    QCOMPARE(splitter->sizes()[1], 0);
-    browseToggle->trigger();
-    QTRY_VERIFY(splitter->sizes()[1] > 0);
 }
 
 void tst_MainWindow::commandBar_copyComparisonImageButtonCopiesToClipboard()
