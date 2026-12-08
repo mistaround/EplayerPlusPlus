@@ -64,10 +64,16 @@ private:
     void navigateComparison(int step);
     bool eventFilter(QObject *watched, QEvent *event) override;
     void togglePanel(int panelIndex);
+    void toggleFilePanels();
+    void updateFilePanelsToggle();
+    void syncFilePanelActions();
+    QList<int> filePanelSizes() const;
     void saveSplitterSizes();
     void updateCompareModeActions();
 
     QSplitter *m_mainSplitter = nullptr;
+    QToolButton *m_filePanelsToggle = nullptr;
+    QList<int> m_collapsedFilePanelSizes;
     QStackedWidget *m_browseStack = nullptr;
     QStackedWidget *m_compareStack = nullptr;
     QTabBar *m_pages = nullptr;

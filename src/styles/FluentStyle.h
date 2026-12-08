@@ -120,6 +120,8 @@ enum class Icon
     Clear,
     ArrowUp,
     ArrowDown,
+    ChevronLeft,
+    ChevronRight,
     Swap,
     Tolerance,
     Settings,

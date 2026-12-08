@@ -51,6 +51,7 @@
 #include <QVBoxLayout>
 #include <algorithm>
 #include <functional>
+#include <utility>
 
 namespace
 {
@@ -203,6 +204,8 @@ MainWindow::MainWindow(QWidget *parent)
     setupUi();
     setupMenuBar();
     setupConnections();
+    syncFilePanelActions();
+    updateFilePanelsToggle();
 }
 
 MainWindow::~MainWindow() = default;
@@ -291,19 +294,22 @@ void MainWindow::setupUi()
     }
     m_savedSplitterSizes = m_mainSplitter->sizes();
 
-    // Track splitter moves to keep toggle actions in sync
-    connect(m_mainSplitter, &QSplitter::splitterMoved,
-            this, [this](int /*pos*/, int /*index*/) {
-        // Update toggle action checked state when user drags a handle
-        if (m_toggleFolderPanelAction) {
-            bool folderVisible = m_mainSplitter->sizes().at(0) > 0;
-            m_toggleFolderPanelAction->setChecked(folderVisible);
-        }
-        if (m_toggleBrowsePanelAction) {
-            bool browseVisible = m_mainSplitter->sizes().at(1) > 0;
-            m_toggleBrowsePanelAction->setChecked(browseVisible);
-        }
-        // Save sizes whenever a non-collapsed state is present
+    // Keep the button outside the splitter so it can stay visible when both
+    // handles disappear. The rest of each handle remains available for dragging.
+    m_filePanelsToggle = new QToolButton(central);
+    m_filePanelsToggle->setObjectName(QStringLiteral("filePanelsToggle"));
+    m_filePanelsToggle->setFixedSize(20, 40);
+    m_filePanelsToggle->setIconSize(QSize(12, 12));
+    m_filePanelsToggle->setCursor(Qt::PointingHandCursor);
+    m_filePanelsToggle->setFocusPolicy(Qt::StrongFocus);
+    connect(m_filePanelsToggle, &QToolButton::clicked, this, &MainWindow::toggleFilePanels);
+
+    m_mainSplitter->installEventFilter(this);
+    m_mainSplitter->handle(1)->installEventFilter(this);
+    m_mainSplitter->handle(2)->installEventFilter(this);
+    connect(m_mainSplitter, &QSplitter::splitterMoved, this, [this] {
+        syncFilePanelActions();
+        updateFilePanelsToggle();
         saveSplitterSizes();
     });
 
@@ -312,6 +318,10 @@ void MainWindow::setupUi()
     central->setStyleSheet(
         "QWidget#mainChrome { background: palette(window); }"
         "QSplitter#contentSplitter::handle { background: palette(window); border: none; }"
+        "QToolButton#filePanelsToggle { background: palette(base); border: 1px solid palette(mid); border-radius: 9px; padding: 0; }"
+        "QToolButton#filePanelsToggle:hover { background: palette(light); border-color: palette(link); }"
+        "QToolButton#filePanelsToggle:focus { border-color: palette(link); }"
+        "QToolButton#filePanelsToggle:pressed { background: palette(midlight); }"
         "QWidget#commandBar { background: palette(base); border: 1px solid palette(mid); border-radius: 8px; }"
         "QFrame#commandSeparator, QFrame#optionsEndSeparator { background: palette(mid); border: none; max-width: 1px; min-width: 1px; }"
         "QToolButton#commandButton, QToolButton#commandOverflowButton { background: transparent; border: 1px solid transparent; border-radius: 6px; padding: 5px 8px; color: palette(window-text); font-size: 12px; }"
@@ -1000,6 +1010,12 @@ void MainWindow::navigateComparison(int step)
 
 bool MainWindow::eventFilter(QObject *watched, QEvent *event)
 {
+    if (m_filePanelsToggle &&
+        (event->type() == QEvent::Move || event->type() == QEvent::Resize || event->type() == QEvent::Show) &&
+        (watched == m_mainSplitter ||
+         (watched->parent() == m_mainSplitter && qobject_cast<QSplitterHandle *>(watched)))) {
+        updateFilePanelsToggle();
+    }
     if (m_compareFullScreen && m_pages->currentIndex() == 1 && event->type() == QEvent::MouseMove
         && QApplication::mouseButtons() == Qt::NoButton && !QApplication::activePopupWidget()) {
         auto *widget = qobject_cast<QWidget *>(watched);
@@ -1052,6 +1068,7 @@ void MainWindow::setVideoPage(bool enabled)
 void MainWindow::setCompareFullScreen(bool enabled)
 {
     m_compareFullScreen = enabled;
+    updateFilePanelsToggle();
     m_exitFullScreenShortcut->setEnabled(enabled);
 
     if (enabled) {
@@ -1094,6 +1111,8 @@ void MainWindow::setCompareFullScreen(bool enabled)
         showNormal();
     }
     m_mainSplitter->setSizes(m_windowedSplitterSizes);
+    syncFilePanelActions();
+    updateFilePanelsToggle();
     if (m_windowedFocus && m_windowedFocus->isVisible()) {
         m_windowedFocus->setFocus(Qt::ShortcutFocusReason);
     }
@@ -1101,6 +1120,7 @@ void MainWindow::setCompareFullScreen(bool enabled)
 
 void MainWindow::togglePanel(int panelIndex)
 {
+    m_collapsedFilePanelSizes.clear();
     // In image-only mode the checkable actions update the panels' restored visibility.
     if (m_compareFullScreen) {
         if (panelIndex == 0) {
@@ -1116,48 +1136,92 @@ void MainWindow::togglePanel(int panelIndex)
         }
         return;
     }
-    QWidget *panel = (panelIndex == 0) ? static_cast<QWidget *>(m_folderPanel)
-                   : (panelIndex == 1) ? static_cast<QWidget *>(m_browseStack)
-                                       : nullptr;
-
-    QList<int> sizes = m_mainSplitter->sizes();
-    const bool visible = panel ? !panel->isHidden() : (sizes.at(panelIndex) > 0);
-
-    if (visible) {
-        // Collapse: remember the current widths, then hide the widget. We hide it
-        // (rather than setting its size to 0) because a non-collapsible pane clamps
-        // a 0 size back to its minimum — hiding fully removes it and its handle.
-        m_savedSplitterSizes = sizes;
-        if (panel) {
-            panel->hide();
-        } else {
-            sizes[panelIndex] = 0;
-            m_mainSplitter->setSizes(sizes);
-        }
+    auto *panel = m_mainSplitter->widget(panelIndex);
+    QList<int> sizes = filePanelSizes();
+    if (sizes.at(panelIndex) > 0) {
+        // Hiding also removes the sash for the non-collapsible browser.
+        saveSplitterSizes();
+        panel->hide();
     } else {
-        // Expand: show the widget and restore its saved width (show() alone only
-        // brings it back at its minimum width).
-        int restoreSize = 0;
-        if (panelIndex < m_savedSplitterSizes.size()) {
-            restoreSize = m_savedSplitterSizes.at(panelIndex);
-        }
-        if (restoreSize <= 0) {
-            restoreSize = (panelIndex == 0) ? 240 : 480;
-        }
-        if (panel) {
-            panel->show();
-        }
+        panel->show();
         sizes = m_mainSplitter->sizes();
-        sizes[panelIndex] = restoreSize;
+        const int remembered = m_savedSplitterSizes.value(panelIndex);
+        sizes[panelIndex] = remembered > 0 ? remembered : (panelIndex == 0 ? 280 : 480);
         m_mainSplitter->setSizes(sizes);
     }
+    syncFilePanelActions();
+    updateFilePanelsToggle();
+}
 
-    // Update toggle action checked state
-    if (panelIndex == 0 && m_toggleFolderPanelAction) {
-        m_toggleFolderPanelAction->setChecked(m_folderPanel && !m_folderPanel->isHidden());
-    } else if (panelIndex == 1 && m_toggleBrowsePanelAction) {
-        m_toggleBrowsePanelAction->setChecked(m_browseStack && !m_browseStack->isHidden());
+void MainWindow::toggleFilePanels()
+{
+    const auto current = filePanelSizes();
+    if (current[0] > 0 || current[1] > 0) {
+        m_collapsedFilePanelSizes = current;
+        saveSplitterSizes();
+        m_folderPanel->hide();
+        m_browseStack->hide();
+    } else {
+        const QList<int> previous = std::exchange(m_collapsedFilePanelSizes, QList<int>{});
+        const int folderWidth = previous.isEmpty() ? qMax(280, m_savedSplitterSizes.value(0)) : previous[0];
+        const int browseWidth = previous.isEmpty() ? qMax(m_browseStack->minimumSizeHint().width(),
+                                                            m_savedSplitterSizes.value(1)) : previous[1];
+        m_folderPanel->setVisible(folderWidth > 0);
+        m_browseStack->setVisible(browseWidth > 0);
+        const int handles = int(folderWidth > 0) + int(browseWidth > 0);
+        const int available = m_mainSplitter->contentsRect().width() - handles * m_mainSplitter->handleWidth();
+        m_mainSplitter->setSizes({
+            folderWidth, browseWidth, qMax(m_compareStack->minimumSizeHint().width(), available - folderWidth - browseWidth)
+        });
     }
+    syncFilePanelActions();
+    updateFilePanelsToggle();
+}
+
+QList<int> MainWindow::filePanelSizes() const
+{
+    auto sizes = m_mainSplitter->sizes();
+    sizes[0] = m_folderPanel->isHidden() ? 0 : sizes[0];
+    sizes[1] = m_browseStack->isHidden() ? 0 : sizes[1];
+    return sizes;
+}
+
+void MainWindow::syncFilePanelActions()
+{
+    const auto sizes = filePanelSizes();
+    m_toggleFolderPanelAction->setChecked(sizes[0] > 0);
+    m_toggleBrowsePanelAction->setChecked(sizes[1] > 0);
+}
+
+void MainWindow::updateFilePanelsToggle()
+{
+    if (m_compareFullScreen) {
+        m_filePanelsToggle->hide();
+        return;
+    }
+
+    const auto sizes = filePanelSizes();
+    const bool folder = sizes[0] > 0;
+    const bool browser = sizes[1] > 0;
+    const bool expanded = folder || browser;
+    const auto text = expanded ? tr("收起文件栏") : tr("展开文件栏");
+    if (m_filePanelsToggle->toolTip() != text) {
+        m_filePanelsToggle->setToolTip(text);
+        m_filePanelsToggle->setAccessibleName(text);
+        m_filePanelsToggle->setIcon(FluentStyle::icon(expanded ? FluentStyle::Icon::ChevronLeft
+                                                             : FluentStyle::Icon::ChevronRight));
+    }
+    int x = 0;
+    if (expanded) {
+        const auto *handle = m_mainSplitter->handle(folder && browser ? 1 : 2);
+        x = handle->geometry().center().x() - m_filePanelsToggle->width() / 2;
+    }
+
+    const auto origin = m_mainSplitter->pos();
+    m_filePanelsToggle->move(origin.x() + qMax(0, x),
+        origin.y() + (m_mainSplitter->height() - m_filePanelsToggle->height()) / 2);
+    m_filePanelsToggle->show();
+    m_filePanelsToggle->raise();
 }
 
 void MainWindow::updateCompareModeActions()

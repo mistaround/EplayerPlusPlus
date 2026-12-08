@@ -14,6 +14,7 @@
 #include <QScreen>
 #include <QSettings>
 #include <QSlider>
+#include <QSplitter>
 #include <QStyleOptionSlider>
 #include <QTabBar>
 #include <QTemporaryDir>
@@ -76,6 +77,16 @@ private slots:
         QVERIFY(comparison->isVisible());
         QVERIFY(timeline->isVisible());
         QCOMPARE(information->text(), QStringLiteral("视频信息"));
+        auto *filePanelsToggle = window.findChild<QToolButton *>(QStringLiteral("filePanelsToggle"));
+        auto *splitter = window.findChild<QSplitter *>(QStringLiteral("contentSplitter"));
+        QVERIFY(filePanelsToggle && splitter && filePanelsToggle->isVisible());
+        const auto filePanelWidths = splitter->sizes();
+        QTest::mouseClick(filePanelsToggle, Qt::LeftButton);
+        QTRY_COMPARE(splitter->sizes()[0], 0);
+        QTRY_COMPARE(splitter->sizes()[1], 0);
+        QTest::mouseClick(filePanelsToggle, Qt::LeftButton);
+        QTRY_COMPARE(splitter->sizes(), filePanelWidths);
+
         for (const auto &name : {QStringLiteral("left"), QStringLiteral("right")}) {
             QVERIFY(QDir(temp.path()).mkdir(name));
             const QString folder = QDir(temp.path()).filePath(name);

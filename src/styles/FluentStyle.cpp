@@ -156,6 +156,18 @@ public:
             painter->drawPath(head);
             break;
         }
+        case Icon::ChevronLeft:
+        case Icon::ChevronRight: {
+            const bool left = m_kind == Icon::ChevronLeft;
+            const qreal outer = left ? 10.4 : 5.6;
+            const qreal tip = left ? 5.6 : 10.4;
+            QPainterPath chevron;
+            chevron.moveTo(outer, 3.3);
+            chevron.lineTo(tip, 8.0);
+            chevron.lineTo(outer, 12.7);
+            painter->drawPath(chevron);
+            break;
+        }
         case Icon::Swap: {
             // Opposing horizontal arrows.
             painter->drawLine(QPointF(3.0, 5.5), QPointF(12.8, 5.5));
