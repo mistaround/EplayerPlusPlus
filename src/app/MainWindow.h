@@ -60,6 +60,7 @@ private:
     void exportCategoriesForFolder(const QString &folderPath);
     void showVlmAnnotationDialog();
     void showSettingsDialog();
+    void showAboutDialog();
     void copyComparisonImage();
     void setCompareFullScreen(bool enabled);
     void setVideoPage(bool enabled);
