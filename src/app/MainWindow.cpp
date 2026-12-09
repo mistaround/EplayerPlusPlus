@@ -661,7 +661,10 @@ QWidget *MainWindow::createCommandBar()
     aboutAction->setMenuRole(QAction::AboutRole);
     addAction(aboutAction);
     connect(aboutAction, &QAction::triggered, this, &MainWindow::showAboutDialog);
-    addButton(aboutAction);
+    auto *aboutButton = addButton(aboutAction);
+    aboutButton->installEventFilter(bar);
+    // Keep About beside Settings, and move it into the menu after other optional commands.
+    m_overflowCommandItems.prepend({aboutButton, aboutAction, false});
 
     m_vlmAnnotationAction = new QAction(FluentStyle::icon(FluentStyle::Icon::Sparkle), tr("AI 标注"), bar);
     m_vlmAnnotationAction->setToolTip(tr("使用 OpenAI 兼容 VLM API 批量标注当前过滤结果"));
