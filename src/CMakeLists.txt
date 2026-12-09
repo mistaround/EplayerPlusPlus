@@ -168,6 +168,8 @@ target_link_libraries(ImageCompareLib PUBLIC
 # ---- Executable target ----
 qt_add_resources(APP_RESOURCES ${CMAKE_SOURCE_DIR}/resources/resources.qrc)
 add_executable(ImageCompare ${SOURCES} ${APP_RESOURCES})
+set_source_files_properties(main.cpp PROPERTIES
+    COMPILE_DEFINITIONS "IMAGECOMPARE_VERSION=\"${PROJECT_VERSION}\"")
 
 target_include_directories(ImageCompare PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
