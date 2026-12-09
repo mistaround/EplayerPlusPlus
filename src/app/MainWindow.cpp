@@ -976,7 +976,7 @@ void MainWindow::showSettingsDialog()
         return;
     }
 
-    SettingsDialog dialog(m_settingsManager, this);
+    SettingsDialog dialog(m_settingsManager, this, m_imageLoader);
     dialog.setCurrentTab(SettingsDialog::Tab::Vlm);
     dialog.exec();
 }
