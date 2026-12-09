@@ -26,6 +26,8 @@ set(SOURCES
     widgets/VlmAnnotationDialog.h
     widgets/SettingsDialog.cpp
     widgets/SettingsDialog.h
+    widgets/UpdateDialog.cpp
+    widgets/UpdateDialog.h
     widgets/VlmProviderSettingsDialog.cpp
     widgets/VlmProviderSettingsDialog.h
     widgets/SshServerDialog.cpp
@@ -46,6 +48,8 @@ set(SOURCES
     utils/SshConfigParser.h
     services/SettingsManager.cpp
     services/SettingsManager.h
+    services/ReleaseUpdater.cpp
+    services/ReleaseUpdater.h
     services/ImageMarkManager.cpp
     services/ImageMarkManager.h
     services/CategoryExporter.cpp
@@ -98,6 +102,8 @@ set(LIB_SOURCES
     widgets/VlmAnnotationDialog.h
     widgets/SettingsDialog.cpp
     widgets/SettingsDialog.h
+    widgets/UpdateDialog.cpp
+    widgets/UpdateDialog.h
     widgets/VlmProviderSettingsDialog.cpp
     widgets/VlmProviderSettingsDialog.h
     widgets/SshServerDialog.cpp
@@ -118,6 +124,8 @@ set(LIB_SOURCES
     utils/SshConfigParser.h
     services/SettingsManager.cpp
     services/SettingsManager.h
+    services/ReleaseUpdater.cpp
+    services/ReleaseUpdater.h
     services/ImageMarkManager.cpp
     services/ImageMarkManager.h
     services/CategoryExporter.cpp
@@ -160,6 +168,8 @@ target_link_libraries(ImageCompareLib PUBLIC
 # ---- Executable target ----
 qt_add_resources(APP_RESOURCES ${CMAKE_SOURCE_DIR}/resources/resources.qrc)
 add_executable(ImageCompare ${SOURCES} ${APP_RESOURCES})
+set_source_files_properties(main.cpp PROPERTIES
+    COMPILE_DEFINITIONS "IMAGECOMPARE_VERSION=\"${PROJECT_VERSION}\"")
 
 target_include_directories(ImageCompare PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
@@ -181,6 +191,8 @@ set_target_properties(ImageCompare PROPERTIES
 # Embedding VS_VERSION_INFO + an ICON resource is independent of code signing
 # but is a prerequisite for not looking suspicious.
 if(WIN32)
+    target_link_libraries(ImageCompareLib PUBLIC shell32)
+    target_link_libraries(ImageCompare PRIVATE shell32)
     set(APP_NAME        "ImageCompare")
     set(APP_COMPANY     "ImageCompare")
     set(APP_DESCRIPTION "Cross-platform image comparison tool")

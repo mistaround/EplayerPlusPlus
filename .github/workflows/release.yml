@@ -43,7 +43,22 @@ jobs:
 
       - name: Run Tests
         working-directory: build
-        run: ctest -C ${{ env.BUILD_TYPE }} --output-on-failure --timeout 120
+        shell: pwsh
+        run: |
+          ctest -C ${{ env.BUILD_TYPE }} --output-on-failure --timeout 120 --output-junit ctest-windows.xml
+          $testExitCode = $LASTEXITCODE
+          if ($testExitCode -ne 0 -and (Test-Path ctest-windows.xml)) {
+            $report = [xml](Get-Content ctest-windows.xml -Raw)
+            $failedTests = $report.SelectNodes('//testcase[failure or error]')
+            foreach ($test in $failedTests) {
+              $name = $test.GetAttribute('name')
+              $output = ($test.SelectNodes('system-out | system-err') | ForEach-Object { $_.InnerText }) -join "`n"
+              $details = ($output -split "`r?`n" | Where-Object { $_ -match '(?i)fail|error|fatal|actual|expected|loc:' } | Select-Object -First 12) -join "`n"
+              $details = $details.Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
+              Write-Output "::error::$name failed. $details"
+            }
+          }
+          exit $testExitCode
 
       - name: Deploy Qt (windeployqt)
         shell: pwsh

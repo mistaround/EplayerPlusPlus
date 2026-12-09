@@ -15,7 +15,7 @@ int main(int argc, char *argv[])
 
     // Application metadata
     QApplication::setApplicationName("ImageCompare");
-    QApplication::setApplicationVersion("1.9.0");
+    QApplication::setApplicationVersion(QStringLiteral(IMAGECOMPARE_VERSION));
     QApplication::setOrganizationName("ImageCompare");
 
     // Application icon

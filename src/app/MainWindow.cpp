@@ -7,6 +7,7 @@
 #include "widgets/VideoComparePanel.h"
 #include "widgets/VlmAnnotationDialog.h"
 #include "widgets/SettingsDialog.h"
+#include "widgets/UpdateDialog.h"
 #include "services/SettingsManager.h"
 #include "services/ImageLoader.h"
 #include "services/ImageMarkManager.h"
@@ -365,16 +366,6 @@ void MainWindow::setupMenuBar()
     connect(m_toggleBrowsePanelAction, &QAction::triggered, this, [this]() {
         togglePanel(1);
     });
-
-    auto *aboutAction = new QAction(tr("&About"), this);
-    connect(aboutAction, &QAction::triggered, this, [this]() {
-        // Read the version from QApplication (set in main.cpp) instead of
-        // hardcoding it here, where it had drifted to a stale v0.1.0.
-        QMessageBox::about(this, tr("关于图像对比"),
-            tr("图像对比 v%1\n\n基于 Qt 6 和 C++17 构建。")
-                .arg(QApplication::applicationVersion()));
-    });
-    addAction(aboutAction);
 }
 
 QWidget *MainWindow::createCommandBar()
@@ -663,6 +654,17 @@ QWidget *MainWindow::createCommandBar()
     connect(m_settingsAction, &QAction::triggered,
             this, &MainWindow::showSettingsDialog);
     addButton(m_settingsAction);
+
+    auto *aboutAction = new QAction(tr("关于"), bar);
+    aboutAction->setObjectName(QStringLiteral("aboutAction"));
+    aboutAction->setToolTip(tr("查看版本与检查更新"));
+    aboutAction->setMenuRole(QAction::AboutRole);
+    addAction(aboutAction);
+    connect(aboutAction, &QAction::triggered, this, &MainWindow::showAboutDialog);
+    auto *aboutButton = addButton(aboutAction);
+    aboutButton->installEventFilter(bar);
+    // Keep About beside Settings, and move it into the menu after other optional commands.
+    m_overflowCommandItems.prepend({aboutButton, aboutAction, false});
 
     m_vlmAnnotationAction = new QAction(FluentStyle::icon(FluentStyle::Icon::Sparkle), tr("AI 标注"), bar);
     m_vlmAnnotationAction->setToolTip(tr("使用 OpenAI 兼容 VLM API 批量标注当前过滤结果"));
@@ -976,6 +978,12 @@ void MainWindow::showSettingsDialog()
 
     SettingsDialog dialog(m_settingsManager, this);
     dialog.setCurrentTab(SettingsDialog::Tab::Vlm);
+    dialog.exec();
+}
+
+void MainWindow::showAboutDialog()
+{
+    UpdateDialog dialog(this);
     dialog.exec();
 }
 
